@@ -1,0 +1,22 @@
+services:
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${INSIGHTPULSE_POSTGRES_DB:-insightpulse}
+      POSTGRES_USER: ${INSIGHTPULSE_POSTGRES_USER:-insightpulse}
+      POSTGRES_PASSWORD: ${INSIGHTPULSE_POSTGRES_PASSWORD:-change-me}
+    ports:
+      - "127.0.0.1:55480:5432"
+    volumes:
+      - insightpulse_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  insightpulse_postgres_data:

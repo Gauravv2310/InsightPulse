@@ -1,0 +1,1 @@
+"""InsightPulse backend application package."""

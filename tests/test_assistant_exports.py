@@ -1,0 +1,171 @@
+"""Tests for cited assistant answers and report downloads."""
+
+import asyncio
+import csv
+import io
+from collections.abc import Generator
+from pathlib import Path
+import shutil
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from pypdf import PdfReader
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.api.dependencies import require_jwt_secret
+from app.core.config import Settings, get_settings
+from app.db.base import Base
+from app.db.session import get_db
+from app.main import create_app
+from app.models import Dataset, Review, User, Workspace  # register mapped tables
+
+TEST_SECRET = "test-only-secret-that-is-at-least-32-characters-long"
+
+
+@pytest.fixture
+def client() -> Generator[httpx.AsyncClient, None, None]:
+    engine = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    application = create_app()
+
+    def override_db() -> Generator[Session, None, None]:
+        with Session(engine, expire_on_commit=False) as session:
+            yield session
+
+    upload_dir = Path.cwd() / ".test-uploads" / uuid4().hex
+    test_settings = Settings(jwt_secret_key=TEST_SECRET, upload_dir=upload_dir)
+    application.dependency_overrides[get_db] = override_db
+    application.dependency_overrides[require_jwt_secret] = lambda: test_settings
+    application.dependency_overrides[get_settings] = lambda: test_settings
+    transport = httpx.ASGITransport(app=application)
+    test_client = asyncio.run(_new_client(transport))
+    yield test_client
+    asyncio.run(test_client.aclose())
+    application.dependency_overrides.clear()
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+    shutil.rmtree(upload_dir, ignore_errors=True)
+
+
+async def _new_client(transport: httpx.ASGITransport) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=transport, base_url="http://test")
+
+
+async def _make_data(client: httpx.AsyncClient, username: str) -> tuple[str, str, str]:
+    email, password = f"{username}@example.com", "secure password 123"
+    registered = await client.post(
+        "/api/v1/auth/register",
+        json={"name": username, "email": email, "password": password},
+    )
+    assert registered.status_code == 201
+    login = await client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    token = login.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    workspace = await client.post("/api/v1/workspaces", headers=headers, json={"name": "Support feedback"})
+    workspace_id = workspace.json()["id"]
+    csv_file = io.StringIO(newline="")
+    writer = csv.writer(csv_file)
+    writer.writerows([
+        ["review", "rating", "date", "language"],
+        ["The support team was helpful and quick.", "5", "2026-10-01", "en"],
+        ["Delivery was late and product damaged.", "2", "2026-10-02", "en"],
+        ["The app is easy to use.", "4", "2026-10-03", "en"],
+        ['=HYPERLINK("http://example.test","click")', "3", "2026-10-04", "en"],
+    ])
+    uploaded = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/datasets",
+        headers=headers,
+        files={"file": ("reviews.csv", csv_file.getvalue().encode(), "text/csv")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    dataset_id = uploaded.json()["dataset"]["id"]
+    imported = await client.post(
+        f"/api/v1/datasets/{dataset_id}/import", headers=headers,
+        json={"review_text": "review", "rating": "rating", "review_date": "date", "language": "language"},
+    )
+    assert imported.status_code == 200, imported.text
+    analyzed = await client.post(f"/api/v1/datasets/{dataset_id}/analysis", headers=headers)
+    assert analyzed.status_code == 200, analyzed.text
+    return token, workspace_id, dataset_id
+
+
+def test_assistant_stores_review_citations_and_recommendation_provenance(client) -> None:
+    async def flow() -> None:
+        token, workspace_id, dataset_id = await _make_data(client, "assistant-user")
+        headers = {"Authorization": f"Bearer {token}"}
+        created = await client.post(
+            f"/api/v1/workspaces/{workspace_id}/assistant/conversations",
+            headers=headers, json={"dataset_id": dataset_id},
+        )
+        assert created.status_code == 201, created.text
+        conversation_id = created.json()["id"]
+        turn = await client.post(
+            f"/api/v1/assistant/conversations/{conversation_id}/messages",
+            headers=headers,
+            json={"question": "What are customers saying about delivery?"},
+        )
+        assert turn.status_code == 200, turn.text
+        response = turn.json()
+        assert response["provider"] == "extractive"
+        assert response["citations"]
+        assert any("Delivery was late" in item["quote"] for item in response["citations"])
+        assert "database" in response["provenance"]
+        assert response["assistant_message"]["metadata_json"]["citations"]
+
+        history = await client.get(f"/api/v1/assistant/conversations/{conversation_id}", headers=headers)
+        assert history.status_code == 200
+        assert [message["role"] for message in history.json()["messages"]] == ["user", "assistant"]
+
+        totals = await client.post(
+            f"/api/v1/assistant/conversations/{conversation_id}/messages",
+            headers=headers, json={"question": "How many reviews are in this dataset?"},
+        )
+        assert totals.status_code == 200
+        assert "4 imported reviews" in totals.json()["answer"]
+
+    asyncio.run(flow())
+
+
+def test_csv_and_pdf_exports_include_provenance_and_are_owner_scoped(client) -> None:
+    async def flow() -> None:
+        token, workspace_id, dataset_id = await _make_data(client, "export-user")
+        headers = {"Authorization": f"Bearer {token}"}
+        csv_response = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/exports/reviews.csv?dataset_id={dataset_id}",
+            headers=headers,
+        )
+        assert csv_response.status_code == 200
+        assert "model_name" in csv_response.text
+        csv_rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
+        review_text_index = csv_rows[0].index("review_text")
+        assert any(row[review_text_index].startswith("'=HYPERLINK") for row in csv_rows[1:])
+
+        pdf_response = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/exports/report.pdf?dataset_id={dataset_id}",
+            headers=headers,
+        )
+        assert pdf_response.status_code == 200
+        assert pdf_response.content.startswith(b"%PDF-")
+        pdf = PdfReader(io.BytesIO(pdf_response.content))
+        text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+        assert "Customer feedback report" in text
+        assert "Method and provenance" in text
+        assert "Review evidence" in text
+
+        stranger_email, stranger_password = "export-stranger@example.com", "secure password 123"
+        await client.post("/api/v1/auth/register", json={"name": "Stranger", "email": stranger_email, "password": stranger_password})
+        stranger = await client.post("/api/v1/auth/login", json={"email": stranger_email, "password": stranger_password})
+        stranger_headers = {"Authorization": f"Bearer {stranger.json()['access_token']}"}
+        hidden_csv = await client.get(f"/api/v1/workspaces/{workspace_id}/exports/reviews.csv", headers=stranger_headers)
+        hidden_pdf = await client.get(f"/api/v1/workspaces/{workspace_id}/exports/report.pdf", headers=stranger_headers)
+        assert hidden_csv.status_code == hidden_pdf.status_code == 404
+
+    asyncio.run(flow())

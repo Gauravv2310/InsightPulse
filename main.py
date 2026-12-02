@@ -1,15 +1,5 @@
-"""InsightPulse API entry point."""
+"""Compatibility entry point for ``uvicorn main:app``."""
 
-from fastapi import FastAPI
+from app.main import app
 
-app = FastAPI(
-    title="InsightPulse API",
-    description="Customer feedback intelligence platform API.",
-    version="0.1.0",
-)
-
-
-@app.get("/health", tags=["health"])
-def health_check() -> dict[str, str]:
-    """Report whether the API process is responding."""
-    return {"status": "ok"}
+__all__ = ["app"]

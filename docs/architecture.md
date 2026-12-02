@@ -2,7 +2,7 @@
 
 ## Current state
 
-The implemented system is a single FastAPI application in `main.py`. It exposes `/health` and FastAPI's generated OpenAPI documentation. There is no database, authentication, worker, frontend, or analysis pipeline yet.
+The project has a FastAPI backend and a React/TypeScript frontend in `frontend/`. The API includes authentication, owner-scoped workspaces, dataset intake, deterministic baseline analysis, workspace analytics, and review exploration. The frontend connects those features through the versioned API. Analysis still runs synchronously; background workers and grounded assistant interaction remain future work.
 
 ## Target architecture
 
@@ -26,13 +26,13 @@ The diagram describes the intended design, not completed features. Exact modules
 
 ## Proposed implementation phases
 
-1. **Phase 0 — Repository foundation:** establish the app entry point, local run instructions, architecture record, and progress tracking.
-2. **Phase 1 — Backend foundation:** settings, structured package layout, database session, SQLAlchemy models, Alembic, and API versioning.
+1. **Phase 0 — Repository foundation:** establish the app entry point, local run instructions, architecture record, and progress tracking. Complete.
+2. **Phase 1 — Backend foundation:** settings, structured package layout, database session, SQLAlchemy models, Alembic, and API versioning. Complete; migrations and connectivity were verified against PostgreSQL.
 3. **Phase 2 — Identity and workspaces:** registration, login, password hashing, JWT, workspace ownership, and authorization tests.
-4. **Phase 3 — Dataset intake:** CSV/XLSX upload, preview, mapping, validation, and synthetic demo data.
-5. **Phase 4 — Analysis pipeline:** language-aware sentiment and aspect analysis, job state, and a separately labelled evaluation workflow.
-6. **Phase 5 — Analytics and review exploration:** deterministic overview, aspect and trend APIs, filtering, and pagination.
-7. **Phase 6 — Frontend:** React/TypeScript screens for authentication, workspaces, datasets, dashboard, reviews, and assistant.
+4. **Phase 3 — Dataset intake:** CSV/XLSX upload, preview, column mapping, all-or-nothing row validation/import, and clearly labeled synthetic demo data. Complete.
+5. **Phase 4 — Analysis pipeline:** language-aware sentiment and aspect analysis, job state, and a separately labeled evaluation workflow. Complete as a deterministic baseline.
+6. **Phase 5 — Analytics and review exploration:** deterministic overview, aspect and trend APIs, filtering, and pagination. Complete.
+7. **Phase 6 — Frontend:** React/TypeScript screens for authentication, workspaces, datasets, dashboard, reviews, and an assistant entry point. Complete; assistant interaction itself is Phase 7.
 8. **Phase 7 — Grounded assistant and exports:** provider abstraction, review evidence retrieval, CSV/PDF exports, and clear response provenance.
 9. **Phase 8 — Integration and delivery:** Docker Compose, end-to-end verification, operational documentation, and deployment guidance.
 

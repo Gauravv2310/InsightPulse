@@ -7,6 +7,11 @@ dist/
 .venv/
 venv/
 .pytest_cache/
+node_modules/
+dist/
+*.tsbuildinfo
+frontend/vite.config.js
+frontend/vite.config.d.ts
 
 # Environment and local data
 .env
@@ -14,6 +19,7 @@ venv/
 !.env.example
 data/
 uploads/
+.test-uploads/
 *.db
 
 # Editors and OS
