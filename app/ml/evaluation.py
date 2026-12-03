@@ -1,4 +1,4 @@
-"""Fixed, separately labeled examples for baseline evaluation only."""
+"""Fixed, separately labeled examples for smoke evaluation only."""
 
 from collections import defaultdict
 
@@ -18,6 +18,9 @@ LABELED_EVALUATION_EXAMPLES = (
     ("es", "El precio es caro y el servicio malo.", "negative"),
     ("es", "El precio aparece en la pagina.", "neutral"),
     ("es", "El producto tiene embalaje limpio y buena calidad.", "positive"),
+    ("hinglish", "Product bahut achha hai, quality mast hai.", "positive"),
+    ("hinglish", "Delivery bahut late thi aur samaan bekar nikla.", "negative"),
+    ("hinglish", "Price page par listed hai.", "neutral"),
 )
 
 

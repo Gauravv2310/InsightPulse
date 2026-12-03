@@ -1,7 +1,13 @@
 import asyncio
 
 import httpx
+from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
+from app.db.session import get_db
+from app.main import create_app
 from main import app
 
 
@@ -38,3 +44,56 @@ def test_local_frontend_origin_passes_cors_preflight() -> None:
 
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
+
+
+def test_readiness_endpoint_checks_database_connection() -> None:
+    engine = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    application = create_app()
+
+    def override_db():
+        with Session(engine) as session:
+            yield session
+
+    application.dependency_overrides[get_db] = override_db
+
+    async def request_readiness() -> httpx.Response:
+        transport = httpx.ASGITransport(app=application)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.get("/api/v1/health/ready")
+
+    try:
+        response = asyncio.run(request_readiness())
+        assert response.status_code == 200
+        assert response.json() == {"status": "ready", "database": "ok"}
+    finally:
+        application.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_readiness_endpoint_returns_503_when_database_is_unavailable() -> None:
+    application = create_app()
+
+    class UnavailableSession:
+        def execute(self, statement):
+            raise SQLAlchemyError("database unavailable")
+
+    def override_db():
+        yield UnavailableSession()
+
+    application.dependency_overrides[get_db] = override_db
+
+    async def request_readiness() -> httpx.Response:
+        transport = httpx.ASGITransport(app=application)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.get("/api/v1/health/ready")
+
+    try:
+        response = asyncio.run(request_readiness())
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Database is unavailable"}
+    finally:
+        application.dependency_overrides.clear()

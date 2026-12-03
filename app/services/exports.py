@@ -119,6 +119,8 @@ def create_reviews_pdf(
     db: Session, workspace_id: UUID, workspace_name: str, dataset_id: UUID | None
 ) -> bytes:
     rows = _source_rows(db, workspace_id, dataset_id)
+    model_names = sorted({result.model_name for _, _, result in rows if result and result.model_name})
+    model_summary = ", ".join(model_names) if model_names else "no analyzed reviews"
     overview = get_overview(db, workspace_id, dataset_id)
     aspect_summary = get_aspect_summary(db, workspace_id, dataset_id)
     aspects = _aspect_map(db, [review.id for review, _, _ in rows])
@@ -253,8 +255,9 @@ def create_reviews_pdf(
         Spacer(1, 12), HRFlowable(width="100%", thickness=0.6, color=GRID),
         Paragraph("Method and provenance", styles["IPSection"]),
         Paragraph(
-            "Counts and ratings are deterministic database aggregates. Sentiment and aspect labels come from "
-            "insightpulse-lexicon-baseline v1.0; confidence values are heuristic, not calibrated probabilities. "
+            f"Counts and ratings are deterministic database aggregates. Recorded sentiment models: {escape(model_summary)}. "
+            "Transformer scores are model outputs, not calibrated probabilities; Spanish uses a lexicon heuristic. "
+            "Aspect labels use separate lightweight lexicon rules. "
             "The separate evaluation smoke-check examples are never exported. Synthetic demo reviews may appear if "
             "they are part of the selected workspace or dataset. The review evidence section is limited to the "
             "first 30 records in the selected scope.",

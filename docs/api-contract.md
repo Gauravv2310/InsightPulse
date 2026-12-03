@@ -14,6 +14,18 @@ Returns process liveness. This endpoint intentionally does not open a database c
 
 No authentication is required. No request body or query parameters are accepted.
 
+## `GET /api/v1/health/ready`
+
+Checks that the configured database responds to a simple query. Returns HTTP 503 with `{"detail":"Database is unavailable"}` when the database cannot be reached. This endpoint does not expose connection details.
+
+**200 response**
+
+```json
+{"status": "ready", "database": "ok"}
+```
+
+No authentication is required. No request body or query parameters are accepted.
+
 ## Authentication
 
 All authentication routes require `INSIGHTPULSE_JWT_SECRET_KEY` to be set to a unique value of at least 32 characters. Passwords must be 12–128 characters and are stored as Argon2id hashes. Access tokens use HS256, expire after the configured number of minutes, and must be sent as `Authorization: Bearer <token>`.
@@ -56,12 +68,12 @@ Ratings must be numeric values from 0 to 5. Dates must be ISO `YYYY-MM-DD` (Exce
 
 ## Analysis
 
-The initial analysis implementation is a deterministic lexicon baseline, not a trained or production-validated ML model. It supports English and Spanish. An explicitly unsupported language is stored as `unknown` rather than scored using the wrong lexicon. Sentiment confidence is a rule-based heuristic, not a calibrated probability.
+Overall sentiment uses the Hugging Face Transformers model `airzipm/sentiment-analysis-muril-v2` for English, Hindi, and Hinglish; Spanish continues to use the existing deterministic lexicon. Transformer confidence is the model's output score and is not calibrated. Aspect mentions and evidence are extracted separately with lightweight rules, so aspect polarity is not Transformer-based. The first analysis downloads the model and requires internet access. Unsupported languages are stored as `unknown`. The model is community-provided and its card reports lower expected accuracy for Hindi/Hinglish than English; evaluate against labeled project-domain reviews before making quality claims.
 
 - `POST /api/v1/datasets/{dataset_id}/analysis` — analyze an owned dataset containing imported reviews; returns a persisted job record. This baseline runs synchronously in the API process. Re-running replaces the previous review-level predictions for that dataset.
 - `GET /api/v1/analysis/jobs/{job_id}` — read job state and progress; job access is owner-scoped through its dataset's workspace.
 - `GET /api/v1/datasets/{dataset_id}/analysis-results?limit=50&offset=0` — page through stored review sentiment and aspect results (limit 1–100).
-- `GET /api/v1/analysis/evaluation` — evaluate the baseline against a separate fixed set of 12 labeled smoke-check examples. Returns overall and per-language counts/accuracy and explicitly marks the report as evaluation-only. The examples are never saved as customer reviews.
+- `GET /api/v1/analysis/evaluation` — evaluate against a separate fixed set of 15 labeled smoke-check examples. Returns overall and per-language counts/accuracy and explicitly marks the report as evaluation-only. The examples are never saved as customer reviews.
 
 Jobs use `queued`, `running`, `completed`, or `failed` states and store processed/total counts, progress, and timestamps. Analysis results record model name and version. This small evaluation set is not representative production accuracy; replace or expand it with a properly labeled, reviewed benchmark before making quality claims.
 
