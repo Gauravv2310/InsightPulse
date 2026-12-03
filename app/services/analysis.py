@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.ml.baseline import MODEL_NAME, MODEL_VERSION, analyze_review
+from app.ml.baseline import analyze_review
 from app.models.analysis import AnalysisJob, AspectResult, SentimentResult
 from app.models.dataset import Dataset, Review
 from app.models.user import Workspace
@@ -68,8 +68,8 @@ def run_dataset_analysis(db: Session, dataset: Dataset) -> AnalysisJob:
                     review_id=review.id,
                     overall_sentiment=prediction.sentiment,
                     confidence=prediction.confidence,
-                    model_name=MODEL_NAME,
-                    model_version=MODEL_VERSION,
+                    model_name=prediction.model_name,
+                    model_version=prediction.model_version,
                 )
             )
             db.add_all(

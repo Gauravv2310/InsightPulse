@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiClient } from './api'
 import type { AspectSummary, ConversationDetail, Dataset, DatasetPreview, Overview, ReviewPage, Trend, User, Workspace } from './types'
 
@@ -393,28 +393,81 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
   const [conversation, setConversation] = useState<ConversationDetail | null>(null)
   const [datasetId, setDatasetId] = useState('')
   const [question, setQuestion] = useState('')
+  const [historyQuery, setHistoryQuery] = useState('')
   const [busy, setBusy] = useState(false)
+  const [historyLoading, setHistoryLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
+  const questionInput = useRef<HTMLTextAreaElement>(null)
+  const messageEnd = useRef<HTMLDivElement>(null)
+
   useEffect(() => {
     let active = true
+    setHistoryLoading(true)
+    setConversation(null)
+    setQuestion('')
+    setNotice('')
+    setError('')
     Promise.all([api.conversations(workspace.id), api.datasets(workspace.id)])
-      .then(([threads, sources]) => { if (active) { setConversations(threads); setDatasets(sources) } })
+      .then(([threads, sources]) => {
+        if (active) {
+          setConversations(threads)
+          setDatasets(sources)
+        }
+      })
       .catch((reason: Error) => { if (active) setError(reason.message) })
+      .finally(() => { if (active) setHistoryLoading(false) })
     return () => { active = false }
   }, [api, workspace.id])
 
+  useEffect(() => {
+    messageEnd.current?.scrollIntoView({ block: 'end', behavior: 'auto' })
+  }, [conversation?.messages.length, busy])
+
   async function openConversation(id: string) {
-    setBusy(true); setError('')
-    try { setConversation(await api.conversation(id)) }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not open conversation.') }
-    finally { setBusy(false) }
+    setBusy(true)
+    setError('')
+    try {
+      const opened = await api.conversation(id)
+      setConversation(opened)
+      setDatasetId(opened.dataset_id ?? '')
+      setNotice('')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not open conversation.')
+    } finally {
+      setBusy(false)
+    }
   }
 
-  async function send(event: React.FormEvent) {
-    event.preventDefault()
-    if (busy || !question.trim()) return
-    setBusy(true); setError(''); setNotice('')
+  function startConversation() {
+    setConversation(null)
+    setQuestion('')
+    setError('')
+    setNotice('')
+    questionInput.current?.focus()
+  }
+
+  function choosePrompt(prompt: string) {
+    setQuestion(prompt)
+    questionInput.current?.focus()
+  }
+
+  async function copyText(id: string, text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedMessageId(id)
+      window.setTimeout(() => setCopiedMessageId((current) => current === id ? null : current), 1600)
+    } catch {
+      setError('Could not copy the ' + label + '. Check browser clipboard permissions.')
+    }
+  }
+
+  async function submitQuestion() {
+    if (busy || question.trim().length < 3) return
+    setBusy(true)
+    setError('')
+    setNotice('')
     try {
       let activeConversation = conversation
       if (!activeConversation) {
@@ -427,33 +480,164 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
         updated_at: new Date().toISOString(),
         messages: [...activeConversation.messages, turn.user_message, turn.assistant_message],
       }
-      setConversation(updated); setQuestion('')
+      setConversation(updated)
+      setQuestion('')
       setConversations((current) => [
         { id: updated.id, updated_at: updated.updated_at, dataset_id: updated.dataset_id },
         ...current.filter((item) => item.id !== updated.id),
       ])
       setNotice(turn.provenance)
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Assistant request failed.') }
-    finally { setBusy(false) }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Assistant request failed.')
+    } finally {
+      setBusy(false)
+    }
   }
 
+  async function send(event: React.FormEvent) {
+    event.preventDefault()
+    await submitQuestion()
+  }
+
+  const visibleConversations = conversations.filter((item) => {
+    const datasetName = datasets.find((dataset) => dataset.id === item.dataset_id)?.name ?? ''
+    const label = item.dataset_id ? datasetName + ' dataset conversation' : 'workspace conversation'
+    return (label + ' ' + formatDate(item.updated_at.slice(0, 10))).toLowerCase().includes(historyQuery.trim().toLowerCase())
+  })
+  const reviewCount = datasets.reduce((total, dataset) => total + dataset.row_count, 0)
+  const activeDataset = datasets.find((dataset) => dataset.id === (conversation?.dataset_id ?? datasetId))
+
   return <>
-    <div className="page-heading"><div><span className="eyebrow">GROUNDED IN YOUR FEEDBACK</span><h1>Insights assistant</h1><p>Ask about your reviews and inspect the evidence behind each answer.</p></div><span className="provider-badge"><i /> {conversation ? 'Workspace evidence' : 'Ready when you are'}</span></div>
+    <div className="page-heading assistant-page-heading">
+      <div>
+        <span className="eyebrow">INSIGHTPULSE ASSISTANT</span>
+        <h1>Ask your feedback</h1>
+        <p>Explore customer themes with answers grounded in your reviews.</p>
+      </div>
+      <span className="provider-badge"><i /> Review-backed answers</span>
+    </div>
     {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
     <section className="assistant-workspace panel">
-      <aside className="assistant-history"><div className="history-heading"><strong>Conversations</strong><button className="text-button" onClick={() => { setConversation(null); setQuestion(''); setError(''); setNotice('') }}>＋ New</button></div>
-        <button className={`history-item ${!conversation ? 'selected' : ''}`} onClick={() => { setConversation(null); setNotice('') }}><span className="assistant-mini">✳</span><span><strong>New conversation</strong><small>Ask about your feedback</small></span></button>
-        {conversations.map((item) => <button key={item.id} className={`history-item ${conversation?.id === item.id ? 'selected' : ''}`} onClick={() => void openConversation(item.id)}><span className="history-bubble">◌</span><span><strong>{item.dataset_id ? 'Dataset conversation' : 'Workspace conversation'}</strong><small>{formatDate(item.updated_at.slice(0, 10))}</small></span></button>)}
-      </aside>
-      <div className="assistant-session">
-        <div className="session-top"><div className="assistant-mini">✳</div><div><strong>InsightPulse assistant</strong><small>{conversation?.dataset_id ? 'Using selected dataset evidence' : 'Using workspace review evidence'}</small></div><span className="grounded-tag">GROUNDED ANSWERS</span></div>
-        <div className="message-scroll">
-          {!conversation?.messages.length && <div className="assistant-welcome"><div className="assistant-orb">✳</div><h2>Ask what your customers<br />are telling you.</h2><p>Answers use relevant review evidence. Each cited excerpt links back to its source review.</p><div className="suggestion-prompts"><button onClick={() => setQuestion('What do customers mention most?')}>What do customers mention most?</button><button onClick={() => setQuestion('How many reviews are positive or negative?')}>How are customers feeling?</button><button onClick={() => setQuestion('What feedback is there about delivery?')}>What are customers saying about delivery?</button></div></div>}
-          {conversation?.messages.map((message) => message.role === 'user' ? <div className="chat-turn user-turn" key={message.id}><div className="user-bubble">{message.content}</div></div> : <div className="chat-turn assistant-turn" key={message.id}><div className="assistant-mini">✳</div><div className="assistant-message"><p>{message.content}</p>{Array.isArray(message.metadata_json?.recommendations) && message.metadata_json.recommendations.length > 0 && <div className="recommendation-block"><strong>Suggested next steps</strong><ul>{message.metadata_json.recommendations.map((item) => <li key={String(item)}>{String(item)}</li>)}</ul></div>}{Array.isArray(message.metadata_json?.citations) && message.metadata_json.citations.length > 0 && <div className="citation-list"><strong>Review evidence</strong>{message.metadata_json.citations.map((raw) => { const citation = raw as { review_id?: string; dataset_name?: string; quote?: string; sentiment?: string | null; aspects?: string[] }; return <div className="citation-card" key={citation.review_id}><div><span>{citation.dataset_name}</span><span className={`sentiment-pill ${citation.sentiment ?? 'pending'}`}><i />{citation.sentiment ? capitalize(citation.sentiment) : 'Not analyzed'}</span></div><p>“{citation.quote}”</p><small>Review {citation.review_id?.slice(0, 8)}{citation.aspects?.length ? ` · ${citation.aspects.join(', ')}` : ''}</small></div> })}</div>}<small className="message-provenance">{String(message.metadata_json?.provenance ?? 'Evidence retrieved from this workspace.')}</small></div></div>)}
-          {busy && <div className="assistant-thinking"><span className="thinking-dots"><i /><i /><i /></span>Checking review evidence…</div>}
+      <aside className="assistant-history">
+        <div className="history-heading">
+          <div><span className="eyebrow">YOUR SPACE</span><strong>Conversations</strong></div>
+          <button className="new-chat-button" onClick={startConversation} aria-label="Start a new conversation">+ New</button>
         </div>
-        {notice && <div className="assistant-notice">{notice}</div>}
-        <form className="assistant-composer" onSubmit={send}>{!conversation && <label className="context-select"><span>Search scope</span><select value={datasetId} onChange={(event) => setDatasetId(event.target.value)}><option value="">All workspace reviews</option>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label>}<div className="composer-input"><textarea rows={2} maxLength={1200} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question about your reviews…"/><button aria-label="Send question" disabled={busy || question.trim().length < 3}>↑</button></div><div className="composer-foot"><span>Answers cite workspace reviews. If OpenAI is enabled in server settings, retrieved excerpts are sent to OpenAI.</span><small>{question.length}/1200</small></div></form>
+        <label className="history-search">
+          <span className="sr-only">Search conversations</span>
+          <span className="search-mark" aria-hidden="true" />
+          <input value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="Find a conversation" />
+        </label>
+        <button className={'history-item ' + (!conversation ? 'selected' : '')} onClick={startConversation}>
+          <span className="history-bubble">+</span>
+          <span><strong>New conversation</strong><small>Start with a question</small></span>
+        </button>
+        <div className="history-list-label"><span>RECENT</span><span>{conversations.length}</span></div>
+        <div className="history-list">
+          {historyLoading && <p className="history-empty">Loading conversations...</p>}
+          {!historyLoading && visibleConversations.map((item) => (
+            <button key={item.id} className={'history-item ' + (conversation?.id === item.id ? 'selected' : '')} onClick={() => void openConversation(item.id)}>
+              <span className="history-bubble">&gt;</span>
+              <span>
+                <strong>{item.dataset_id ? datasets.find((dataset) => dataset.id === item.dataset_id)?.name ?? 'Dataset conversation' : 'Workspace conversation'}</strong>
+                <small>{formatDate(item.updated_at.slice(0, 10))}</small>
+              </span>
+            </button>
+          ))}
+          {!historyLoading && visibleConversations.length === 0 && (
+            <p className="history-empty">{historyQuery ? 'No conversations match that search.' : 'Your questions will appear here.'}</p>
+          )}
+        </div>
+        <div className="history-footer">
+          <span className="history-footer-mark">IP</span>
+          <span><strong>{workspace.name}</strong><small>{datasets.length} datasets - {reviewCount} reviews</small></span>
+        </div>
+      </aside>
+
+      <div className="assistant-session">
+        <div className="session-top">
+          <div className="assistant-mini">IP</div>
+          <div className="session-title"><strong>{conversation ? 'Conversation' : 'New conversation'}</strong><small>{activeDataset ? 'Scoped to ' + activeDataset.name : 'Searching all workspace reviews'}</small></div>
+          <span className="grounded-tag"><i /> GROUNDED IN REVIEWS</span>
+        </div>
+        <div className={'message-scroll ' + (conversation?.messages.length ? 'has-messages' : 'is-empty')}>
+          {!conversation?.messages.length && (
+            <div className="assistant-welcome">
+              <div className="assistant-intro">
+                <span className="assistant-kicker">CUSTOMER VOICE, MADE CLEAR</span>
+                <h2>What would you like<br />to understand?</h2>
+                <p>Pick a prompt to get started, or ask your own question. Every answer can point you back to the reviews behind it.</p>
+              </div>
+              <div className="assistant-stats">
+                <div><strong>{datasets.length}</strong><span>datasets</span></div>
+                <div><strong>{reviewCount}</strong><span>reviews in scope</span></div>
+                <div><strong>{conversations.length}</strong><span>conversations</span></div>
+              </div>
+              <div className="prompt-section-heading"><strong>Explore a topic</strong><span>Choose a question to fill the composer</span></div>
+              <div className="assistant-prompt-grid">
+                <button className="assistant-prompt" onClick={() => choosePrompt('What do customers mention most?')}>
+                  <span className="prompt-number">01</span><strong>Find common themes</strong><small>What do customers mention most?</small><span className="prompt-arrow">&gt;</span>
+                </button>
+                <button className="assistant-prompt" onClick={() => choosePrompt('How many reviews are positive or negative?')}>
+                  <span className="prompt-number">02</span><strong>Check customer mood</strong><small>How are customers feeling?</small><span className="prompt-arrow">&gt;</span>
+                </button>
+                <button className="assistant-prompt" onClick={() => choosePrompt('What feedback is there about delivery?')}>
+                  <span className="prompt-number">03</span><strong>Explore an aspect</strong><small>What are customers saying about delivery?</small><span className="prompt-arrow">&gt;</span>
+                </button>
+              </div>
+              {!reviewCount && <div className="assistant-empty-note">Add or import a dataset first to give the assistant customer feedback to work with.</div>}
+            </div>
+          )}
+
+          {conversation?.messages.map((message) => message.role === 'user'
+            ? <div className="chat-turn user-turn" key={message.id}><div className="user-bubble">{message.content}</div></div>
+            : <div className="chat-turn assistant-turn" key={message.id}>
+              <div className="assistant-mini">IP</div>
+              <div className="assistant-message">
+                <div className="assistant-message-tools">
+                  <span>INSIGHTPULSE RESPONSE</span>
+                  <button onClick={() => void copyText(message.id, message.content, 'answer')} aria-label="Copy answer">
+                    {copiedMessageId === message.id ? 'Copied' : 'Copy answer'}
+                  </button>
+                </div>
+                <p>{message.content}</p>
+                {Array.isArray(message.metadata_json?.recommendations) && message.metadata_json.recommendations.length > 0 && (
+                  <div className="recommendation-block"><strong>Suggested next steps</strong><ul>{message.metadata_json.recommendations.map((item) => <li key={String(item)}>{String(item)}</li>)}</ul></div>
+                )}
+                {Array.isArray(message.metadata_json?.citations) && message.metadata_json.citations.length > 0 && (
+                  <div className="citation-list">
+                    <strong>Review evidence <span>{message.metadata_json.citations.length} sources</span></strong>
+                    {message.metadata_json.citations.map((raw) => {
+                      const citation = raw as { review_id?: string; dataset_name?: string; quote?: string; sentiment?: string | null; aspects?: string[] }
+                      const id = citation.review_id ?? message.id
+                      return <article className="citation-card" key={id}>
+                        <div><span>{citation.dataset_name}</span><span className={'sentiment-pill ' + (citation.sentiment ?? 'pending')}><i />{citation.sentiment ? capitalize(citation.sentiment) : 'Not analyzed'}</span></div>
+                        <p>"{citation.quote}"</p>
+                        <footer><small>Review {citation.review_id?.slice(0, 8)}{citation.aspects?.length ? ' - ' + citation.aspects.join(', ') : ''}</small>
+                          <button onClick={() => void copyText('quote-' + id, citation.quote ?? '', 'quote')}>{copiedMessageId === 'quote-' + id ? 'Copied' : 'Copy quote'}</button>
+                        </footer>
+                      </article>
+                    })}
+                  </div>
+                )}
+                <small className="message-provenance">{String(message.metadata_json?.provenance ?? 'Evidence retrieved from this workspace.')}</small>
+              </div>
+            </div>)}
+          {busy && <div className="assistant-thinking"><span className="thinking-mark">IP</span><span>Finding relevant reviews and preparing an answer...</span></div>}
+          <div ref={messageEnd} />
+        </div>
+        {notice && <div className="assistant-notice"><span>Evidence used</span>{notice}</div>}
+        <form className="assistant-composer" onSubmit={send}>
+          {!conversation && <label className="context-select"><span>Search in</span><select value={datasetId} onChange={(event) => setDatasetId(event.target.value)}><option value="">All workspace reviews</option>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name} - {dataset.row_count} reviews</option>)}</select></label>}
+          <div className="composer-input">
+            <textarea ref={questionInput} rows={2} maxLength={1200} value={question} onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitQuestion() } }}
+              placeholder="Ask a question about your customer feedback..." aria-label="Your question" />
+            <button aria-label="Send question" disabled={busy || question.trim().length < 3}>{busy ? '...' : '>'}</button>
+          </div>
+          <div className="composer-foot"><span>Enter to send - Shift + Enter for a new line. Answers cite review evidence.</span><small>{question.length}/1200</small></div>
+          <div className="assistant-privacy-note">If OpenAI is enabled in server settings, retrieved review excerpts and metrics are sent to OpenAI.</div>
+        </form>
       </div>
     </section>
   </>

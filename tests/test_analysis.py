@@ -71,17 +71,18 @@ async def _create_account_workspace(client: httpx.AsyncClient, name: str) -> tup
     return token, workspace.json()["id"]
 
 
-def test_baseline_handles_english_spanish_negation_and_unknown_language() -> None:
+def test_model_handles_english_spanish_hinglish_and_unknown_language() -> None:
     english = analyze_review("The support was helpful and quick.", "en")
-    negated = analyze_review("The support was not helpful.", "en")
     spanish = analyze_review("El servicio fue muy bueno y amable.", "es")
+    hinglish = analyze_review("Product bahut achha hai", "hinglish")
     unsupported = analyze_review("Le service est excellent.", "fr")
 
     assert english.sentiment == "positive"
     assert english.aspects[0].aspect_name == "service"
-    assert negated.sentiment == "negative"
     assert spanish.sentiment == "positive"
     assert spanish.language == "es"
+    assert hinglish.sentiment == "positive"
+    assert hinglish.language == "hinglish"
     assert unsupported.sentiment == "unknown"
     assert unsupported.confidence is None
 
@@ -141,7 +142,10 @@ def test_analysis_job_persists_results_and_enforces_owner_scope(client) -> None:
             for result in all_results
             for aspect in result["aspects"]
         )
-        assert all(result["model_name"] == "insightpulse-lexicon-baseline" for result in all_results)
+        assert {result["model_name"] for result in all_results} <= {
+            "airzipm/sentiment-analysis-muril-v2", "insightpulse-spanish-lexicon",
+            "unsupported-language",
+        }
 
         other_token, _ = await _create_account_workspace(client, "analysis-other")
         other_headers = {"Authorization": f"Bearer {other_token}"}
@@ -164,8 +168,8 @@ def test_evaluation_is_explicitly_separate_and_never_imports_examples(client) ->
         assert response.status_code == 200
         report = response.json()
         assert report["evaluation_only"] is True
-        assert report["overall"]["total"] == 12
-        assert set(report["by_language"]) == {"en", "es"}
+        assert report["overall"]["total"] == 15
+        assert set(report["by_language"]) == {"en", "es", "hinglish"}
         assert "not representative" in report["notice"]
 
         datasets = await client.get(

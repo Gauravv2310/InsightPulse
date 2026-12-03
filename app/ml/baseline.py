@@ -1,11 +1,13 @@
-"""Small transparent lexicon baseline for English and Spanish reviews."""
+"""Transformer sentiment inference plus lightweight aspect evidence extraction."""
 
+from functools import lru_cache
+import os
 import re
 import unicodedata
 from dataclasses import dataclass
 
-MODEL_NAME = "insightpulse-lexicon-baseline"
-MODEL_VERSION = "1.0"
+MODEL_NAME = "airzipm/sentiment-analysis-muril-v2"
+MODEL_VERSION = "v2"
 
 LEXICONS = {
     "en": {
@@ -20,11 +22,23 @@ LEXICONS = {
     },
 }
 
+HINGLISH_MARKERS = {
+    "acha", "accha", "achha", "bahut", "bohot", "bilkul", "bekar", "bakwas",
+    "badiya", "badhiya", "sahi", "kharaab", "kharab", "nahi", "nahin", "nhi",
+    "hai", "tha", "thi", "the", "mera", "meri", "mujhe", "apka", "aapka",
+    "paisa", "paise", "seva", "samaan", "sundar", "mast", "ghatiya", "pasand",
+}
+HINGLISH_NEGATORS = {"nahi", "nahin", "nhi", "mat"}
+HINGLISH_POSITIVE = {
+    "acha", "accha", "achha", "badiya", "badhiya", "sahi", "mast", "sundar", "pasand",
+}
+HINGLISH_NEGATIVE = {"bekar", "bakwas", "kharaab", "kharab", "ghatiya", "bura", "buri"}
+
 ASPECTS = {
-    "service": {"en": {"support", "service", "staff", "agent", "help", "team"}, "es": {"atencion", "servicio", "personal", "agente", "ayuda", "equipo"}},
+    "service": {"en": {"support", "service", "staff", "agent", "help", "team"}, "es": {"atencion", "servicio", "personal", "agente", "ayuda", "equipo"}, "hinglish": {"service", "support", "seva", "staff", "help"}},
     "delivery": {"en": {"delivery", "shipping", "arrived", "shipment"}, "es": {"entrega", "envio", "reparto", "llego"}},
-    "quality": {"en": {"quality", "product", "broken", "works"}, "es": {"calidad", "producto", "funciona", "roto", "rota"}},
-    "price": {"en": {"price", "cost", "expensive", "cheap", "value"}, "es": {"precio", "costo", "caro", "cara", "barato", "barata", "valor"}},
+    "quality": {"en": {"quality", "product", "broken", "works"}, "es": {"calidad", "producto", "funciona", "roto", "rota"}, "hinglish": {"quality", "product", "samaan", "maal"}},
+    "price": {"en": {"price", "cost", "expensive", "cheap", "value"}, "es": {"precio", "costo", "caro", "cara", "barato", "barata", "valor"}, "hinglish": {"price", "cost", "paisa", "paise", "mehenga", "sasta"}},
     "usability": {"en": {"app", "website", "interface", "easy", "difficult", "setup", "login"}, "es": {"aplicacion", "sitio", "interfaz", "facil", "dificil", "configuracion", "acceso"}},
     "packaging": {"en": {"packaging", "package", "box"}, "es": {"embalaje", "paquete", "caja"}},
 }
@@ -46,6 +60,8 @@ class ReviewPrediction:
     sentiment: str
     confidence: float | None
     aspects: tuple[AspectPrediction, ...]
+    model_name: str
+    model_version: str
 
 
 def normalize_token(value: str) -> str:
@@ -59,11 +75,45 @@ def tokenize(text: str) -> list[str]:
 
 def detect_language(text: str, declared_language: str | None = None) -> str:
     if declared_language and declared_language.strip():
-        code = declared_language.strip().casefold().replace("_", "-").split("-")[0]
+        declared = declared_language.strip().casefold().replace("_", "-")
+        code = declared.split("-")[0]
+        if declared == "hi-latn" or code == "hinglish":
+            return "hinglish"
+        if code in {"hi", "hin"}:
+            return "hi"
         return code if code in LEXICONS else "unknown"
+    if re.search(r"[\u0900-\u097f]", text):
+        return "hi"
     tokens = set(tokenize(text))
     spanish_markers = {"el", "la", "los", "las", "pero", "muy", "con", "para", "gracias", "bueno", "buena", "malo", "mala", "entrega", "servicio"}
+    if tokens.intersection(HINGLISH_MARKERS):
+        return "hinglish"
     return "es" if tokens.intersection(spanish_markers) else "en"
+
+
+@lru_cache(maxsize=1)
+def _sentiment_pipeline():
+    """Load the model once; Transformers downloads it on first use."""
+    try:
+        from transformers import pipeline
+    except ImportError as exc:
+        raise RuntimeError(
+            "Sentiment model dependencies are missing. Install requirements.txt and retry."
+        ) from exc
+    model_id = os.getenv("INSIGHTPULSE_SENTIMENT_MODEL", MODEL_NAME)
+    return pipeline("text-classification", model=model_id, truncation=True, max_length=128)
+
+
+def _transformer_prediction(text: str) -> tuple[str, float]:
+    output = _sentiment_pipeline()(text[:4000])[0]
+    raw_label = str(output["label"]).casefold()
+    label = next((name for name in ("positive", "negative", "neutral") if name in raw_label), None)
+    if label is None and raw_label.startswith("label_"):
+        # Model card class order: negative, neutral, positive.
+        label = {"label_0": "negative", "label_1": "neutral", "label_2": "positive"}.get(raw_label)
+    if label is None:
+        raise RuntimeError(f"Unsupported sentiment label returned by model: {output['label']}")
+    return label, round(float(output["score"]), 3)
 
 
 def _score(tokens: list[str], language: str) -> tuple[int, int]:
@@ -94,26 +144,43 @@ def _label_and_confidence(positive: int, negative: int) -> tuple[str, float]:
 
 def analyze_review(text: str, declared_language: str | None = None) -> ReviewPrediction:
     language = detect_language(text, declared_language)
-    if language not in LEXICONS:
-        return ReviewPrediction(language="unknown", sentiment="unknown", confidence=None, aspects=())
+    if language not in LEXICONS and language not in {"hinglish", "hi"}:
+        return ReviewPrediction(language="unknown", sentiment="unknown", confidence=None, aspects=(), model_name="unsupported-language", model_version="1.0")
     tokens = tokenize(text)
-    positive, negative = _score(tokens, language)
-    sentiment, confidence = _label_and_confidence(positive, negative)
+    if language == "es":
+        positive, negative = _score(tokens, language)
+        sentiment, confidence = _label_and_confidence(positive, negative)
+        prediction_model, prediction_version = "insightpulse-spanish-lexicon", "1.0"
+    else:
+        sentiment, confidence = _transformer_prediction(text)
+        prediction_model, prediction_version = MODEL_NAME, MODEL_VERSION
 
     aspect_predictions: list[AspectPrediction] = []
     sentences = [segment.strip() for segment in re.split(r"(?<=[.!?])\s+", text) if segment.strip()]
     for aspect_name, aliases in ASPECTS.items():
         aspect_sentences = [
             segment for segment in sentences
-            if set(tokenize(segment)).intersection(aliases[language])
+            if set(tokenize(segment)).intersection(aliases.get(language, aliases.get("en", set())))
         ]
         if not aspect_sentences:
             continue
         evidence = " ".join(aspect_sentences)[:500]
         aspect_tokens = tokenize(evidence)
-        aspect_positive, aspect_negative = _score(aspect_tokens, language)
+        if language in {"hinglish", "hi"}:
+            aspect_positive = sum(token in HINGLISH_POSITIVE for token in aspect_tokens)
+            aspect_negative = sum(token in HINGLISH_NEGATIVE for token in aspect_tokens)
+            for index, token in enumerate(aspect_tokens):
+                if token in HINGLISH_POSITIVE | HINGLISH_NEGATIVE and set(aspect_tokens[max(0, index - NEGATION_WINDOW):index]) & HINGLISH_NEGATORS:
+                    if token in HINGLISH_POSITIVE:
+                        aspect_positive -= 1
+                        aspect_negative += 1
+                    else:
+                        aspect_negative -= 1
+                        aspect_positive += 1
+        else:
+            aspect_positive, aspect_negative = _score(aspect_tokens, language)
         aspect_label, aspect_confidence = _label_and_confidence(aspect_positive, aspect_negative)
         aspect_predictions.append(
             AspectPrediction(aspect_name, aspect_label, aspect_confidence, evidence)
         )
-    return ReviewPrediction(language, sentiment, confidence, tuple(aspect_predictions))
+    return ReviewPrediction(language, sentiment, confidence, tuple(aspect_predictions), prediction_model, prediction_version)

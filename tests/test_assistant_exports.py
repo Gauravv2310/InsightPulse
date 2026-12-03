@@ -169,3 +169,51 @@ def test_csv_and_pdf_exports_include_provenance_and_are_owner_scoped(client) -> 
         assert hidden_csv.status_code == hidden_pdf.status_code == 404
 
     asyncio.run(flow())
+
+
+def test_phase8_integrated_customer_feedback_flow(client) -> None:
+    """Exercise the main API journey with one isolated SQLite-backed account."""
+    async def flow() -> None:
+        token, workspace_id, dataset_id = await _make_data(client, "phase8-integration")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        overview = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/analytics/overview", headers=headers
+        )
+        assert overview.status_code == 200, overview.text
+        assert overview.json()["total_reviews"] == overview.json()["analyzed_reviews"] == 4
+
+        reviews = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/reviews", headers=headers
+        )
+        assert reviews.status_code == 200, reviews.text
+        assert reviews.json()["total"] == 4
+
+        conversation = await client.post(
+            f"/api/v1/workspaces/{workspace_id}/assistant/conversations",
+            headers=headers,
+            json={"dataset_id": dataset_id},
+        )
+        assert conversation.status_code == 201, conversation.text
+        answer = await client.post(
+            f"/api/v1/assistant/conversations/{conversation.json()['id']}/messages",
+            headers=headers,
+            json={"question": "What are customers saying about delivery?"},
+        )
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["citations"]
+
+        csv_export = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/exports/reviews.csv?dataset_id={dataset_id}",
+            headers=headers,
+        )
+        pdf_export = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/exports/report.pdf?dataset_id={dataset_id}",
+            headers=headers,
+        )
+        assert csv_export.status_code == 200
+        assert "review_text" in csv_export.text
+        assert pdf_export.status_code == 200
+        assert pdf_export.content.startswith(b"%PDF-")
+
+    asyncio.run(flow())
