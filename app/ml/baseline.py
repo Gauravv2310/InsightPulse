@@ -147,10 +147,33 @@ def analyze_review(text: str, declared_language: str | None = None) -> ReviewPre
     if language not in LEXICONS and language not in {"hinglish", "hi"}:
         return ReviewPrediction(language="unknown", sentiment="unknown", confidence=None, aspects=(), model_name="unsupported-language", model_version="1.0")
     tokens = tokenize(text)
-    if language == "es":
+    if language == "hinglish":
+        positive = sum(token in HINGLISH_POSITIVE for token in tokens)
+        negative = sum(token in HINGLISH_NEGATIVE for token in tokens)
+        for index, token in enumerate(tokens):
+            if token in HINGLISH_POSITIVE | HINGLISH_NEGATIVE:
+                prior = set(tokens[max(0, index - NEGATION_WINDOW):index])
+                if prior & HINGLISH_NEGATORS:
+                    if token in HINGLISH_POSITIVE:
+                        positive -= 1
+                        negative += 1
+                    else:
+                        negative -= 1
+                        positive += 1
+        sentiment, confidence = _label_and_confidence(positive, negative)
+        prediction_model, prediction_version = "insightpulse-hinglish-lexicon", "1.0"
+    elif language == "es":
         positive, negative = _score(tokens, language)
         sentiment, confidence = _label_and_confidence(positive, negative)
         prediction_model, prediction_version = "insightpulse-spanish-lexicon", "1.0"
+    elif language == "en":
+        positive, negative = _score(tokens, language)
+        if positive == 0 and negative == 0:
+            sentiment, confidence = "neutral", 0.55
+            prediction_model, prediction_version = "insightpulse-en-lexicon", "1.0"
+        else:
+            sentiment, confidence = _transformer_prediction(text)
+            prediction_model, prediction_version = MODEL_NAME, MODEL_VERSION
     else:
         sentiment, confidence = _transformer_prediction(text)
         prediction_model, prediction_version = MODEL_NAME, MODEL_VERSION

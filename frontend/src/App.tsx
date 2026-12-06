@@ -318,6 +318,19 @@ function DatasetsPage({ api, workspace, notify, setError }: { api: ApiClient; wo
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Analysis failed.') }
     finally { setWorkingId('') }
   }
+  async function deleteDataset(dataset: Dataset) {
+    if (!window.confirm(`Delete ${dataset.name} and all of its reviews? This cannot be undone.`)) return
+    setWorkingId(dataset.id); setError(''); setMessage('')
+    try {
+      await api.deleteDataset(dataset.id)
+      await refresh()
+      notify('Dataset deleted.')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not delete dataset.')
+    } finally {
+      setWorkingId('')
+    }
+  }
 
   return <>
     <div className="page-heading"><div><span className="eyebrow">FEEDBACK LIBRARY</span><h1>Your datasets</h1><p>Bring review files in, check the columns, then prepare them for analysis.</p></div><button className="outline-button" onClick={addDemo} disabled={workingId === 'demo'}>✳ {workingId === 'demo' ? 'Adding demo…' : 'Load demo data'}</button></div>
@@ -329,7 +342,7 @@ function DatasetsPage({ api, workspace, notify, setError }: { api: ApiClient; wo
         <div className="mapping-help"><strong>What columns work best?</strong><p>Review text is required. Rating, date, product, and language add useful context but are optional.</p></div>
       </section>
       <section className="panel dataset-list-panel"><div className="panel-heading"><div><span className="eyebrow">YOUR SOURCES</span><h2>Workspace datasets</h2><p>{datasets.length} dataset{datasets.length === 1 ? '' : 's'} in {workspace.name}</p></div><span className="dataset-count">{datasets.length.toString().padStart(2, '0')}</span></div>
-        {loading ? <Skeleton compact /> : datasets.length ? <div className="dataset-list">{datasets.map((dataset) => <div className="dataset-row" key={dataset.id}><span className="file-icon">{dataset.filename.toLowerCase().endsWith('.xlsx') ? 'X' : 'C'}</span><div className="dataset-copy"><strong>{dataset.name}</strong><small>{dataset.filename} · {dataset.row_count.toLocaleString()} reviews</small></div><span className={`status-pill status-${dataset.status}`}>{dataset.status === 'complete' ? 'Analyzed' : dataset.row_count ? 'Ready' : 'Needs mapping'}</span>{dataset.row_count > 0 && <button className="mini-action" disabled={!!workingId} onClick={() => analyze(dataset)}>{workingId === dataset.id ? 'Working…' : dataset.status === 'complete' ? 'Re-analyze' : 'Analyze →'}</button>}</div>)}</div> : <div className="list-empty"><div className="empty-symbol">▤</div><strong>No datasets yet</strong><span>Upload a file or start with synthetic demo reviews.</span></div>}
+        {loading ? <Skeleton compact /> : datasets.length ? <div className="dataset-list">{datasets.map((dataset) => <div className="dataset-row" key={dataset.id}><span className="file-icon">{dataset.filename.toLowerCase().endsWith('.xlsx') ? 'X' : 'C'}</span><div className="dataset-copy"><strong>{dataset.name}</strong><small>{dataset.filename} · {dataset.row_count.toLocaleString()} reviews</small></div><span className={`status-pill status-${dataset.status}`}>{dataset.status === 'complete' ? 'Analyzed' : dataset.row_count ? 'Ready' : 'Needs mapping'}</span><div className="dataset-actions">{dataset.row_count > 0 && <button className="mini-action" disabled={!!workingId} onClick={() => analyze(dataset)}>{workingId === dataset.id ? 'Working…' : dataset.status === 'complete' ? 'Re-analyze' : 'Analyze →'}</button>}<button className="danger-action" disabled={!!workingId} onClick={() => void deleteDataset(dataset)} aria-label={`Delete ${dataset.name}`}>{workingId === dataset.id ? 'Deleting…' : 'Delete'}</button></div></div>)}</div> : <div className="list-empty"><div className="empty-symbol">▤</div><strong>No datasets yet</strong><span>Upload a file or start with synthetic demo reviews.</span></div>}
       </section>
     </div>
     {preview && <section className="panel preview-panel"><div className="panel-heading"><div><span className="eyebrow">STEP 2 · CHECK THE SHAPE</span><h2>Preview and map columns</h2><p>{preview.dataset.filename} · {preview.columns.length} columns · sample of {preview.preview_rows.length} rows</p></div><button className="icon-button" onClick={() => setPreview(null)} aria-label="Close preview">×</button></div>

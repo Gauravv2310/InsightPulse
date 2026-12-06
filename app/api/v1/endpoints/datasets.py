@@ -180,3 +180,21 @@ def import_dataset(
     except IntakeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return ImportResult(dataset_id=dataset.id, imported_rows=imported, status=dataset.status)
+
+
+@router.delete("/datasets/{dataset_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_dataset(
+    dataset_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    dataset = _owned_dataset(db, dataset_id, user)
+    storage_path = dataset.storage_path
+    try:
+        db.delete(dataset)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    Path(storage_path).unlink(missing_ok=True)

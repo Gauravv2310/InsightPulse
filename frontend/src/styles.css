@@ -182,3 +182,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   .assistant-message{max-width:calc(100% - 42px);padding:13px}
   .citation-card footer{align-items:flex-start;flex-direction:column}
 }
+
+/* Dataset row actions */
+.dataset-actions{display:flex;align-items:center;gap:7px}
+.danger-action{border:1px solid #f2ccd1;background:#fff;color:#b85460;border-radius:7px;padding:6px 8px;font-size:12px;font-weight:700}
+.danger-action:hover{background:#fff4f4;border-color:#e6aeb4}
+.danger-action:disabled{opacity:.55;cursor:not-allowed}

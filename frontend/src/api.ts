@@ -59,6 +59,9 @@ export class ApiClient {
       `/datasets/${id}/analysis`, { method: 'POST' },
     )
   }
+  deleteDataset(id: string) {
+    return this.request<void>(`/datasets/${id}`, { method: 'DELETE' })
+  }
   overview(workspaceId: string) {
     return this.request<Overview>(`/workspaces/${workspaceId}/analytics/overview`)
   }

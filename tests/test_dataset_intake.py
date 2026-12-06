@@ -169,4 +169,16 @@ def test_other_user_cannot_preview_dataset_and_demo_is_labeled(app_and_client) -
         )
         assert hidden.status_code == 404
 
+        deleted = await client.delete(
+            f"/api/v1/datasets/{result['dataset']['id']}", headers=owner_headers
+        )
+        assert deleted.status_code == 204
+        listed = await client.get(f"/api/v1/workspaces/{workspace_id}/datasets", headers=owner_headers)
+        assert listed.json() == []
+
+        forbidden_delete = await client.delete(
+            f"/api/v1/datasets/{result['dataset']['id']}", headers=other_headers
+        )
+        assert forbidden_delete.status_code == 404
+
     asyncio.run(flow())
