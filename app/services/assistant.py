@@ -145,6 +145,64 @@ class ExtractiveProvider:
         facts = context.workspace_facts
         question = _normalize(context.question)
         ids = [item.review_id for item in context.citations]
+        counts = _sentiment_facts(facts)
+        ranked_aspects = sorted(
+            facts.get("aspects", []),
+            key=lambda item: (-item["mention_count"], item["aspect_name"]),
+        )
+
+        if any(marker in question for marker in (
+            "most problem", "main problem", "biggest problem", "top problem",
+            "customers complain", "customer complaints", "mention most", "most mention",
+            "top aspect", "main issue", "biggest issue", "pain point", "complaint",
+        )):
+            if ranked_aspects:
+                top = ranked_aspects[0]
+                negative_count = next(
+                    (item["count"] for item in top["sentiments"] if item["sentiment"] == "negative"),
+                    0,
+                )
+                answer = (
+                    f"The most frequently mentioned area is {top['aspect_name']}, with {top['mention_count']} mentions"
+                    f" across the analyzed reviews. It has {negative_count} negative mentions. "
+                    "This is the strongest evidence-based starting point for a customer-experience improvement plan."
+                )
+                recommendations = [
+                    f"Review the negative {top['aspect_name']} comments and group recurring root causes.",
+                    f"Prioritize fixes for {top['aspect_name']} before lower-frequency issues.",
+                ]
+                return ProviderAnswer(answer, recommendations, ids, "extractive", None)
+            return ProviderAnswer("No aspect predictions are available yet. Run analysis on the uploaded dataset first.", [], ids, "extractive", None)
+
+        if any(marker in question for marker in (
+            "how improve", "improve customer", "better experience", "recommendation",
+            "what should", "how can", "next step", "action plan", "reduce churn",
+        )):
+            negative_aspects = [
+                item for item in ranked_aspects
+                if any(row["sentiment"] == "negative" and row["count"] > 0 for row in item["sentiments"])
+            ]
+            if not negative_aspects:
+                negative_aspects = ranked_aspects[:3]
+            priorities = []
+            for item in negative_aspects[:3]:
+                negative_count = next(
+                    (row["count"] for row in item["sentiments"] if row["sentiment"] == "negative"),
+                    0,
+                )
+                priorities.append(f"{item['aspect_name']} ({negative_count} negative mentions)")
+            answer = (
+                f"A grounded improvement plan should start with the top detected areas: {', '.join(priorities)}. "
+                f"The dataset has {counts.get('negative', 0)} negative, {counts.get('neutral', 0)} neutral, "
+                f"and {counts.get('positive', 0)} positive analyzed reviews."
+            )
+            recommendations = [
+                f"Create an owner and resolution plan for the highest-priority issue: {negative_aspects[0]['aspect_name']}."
+                if negative_aspects else "Review the most frequently mentioned aspects and assign owners.",
+                "Measure whether follow-up reviews improve within 30 days.",
+                "Use the cited negative reviews to define specific service or product fixes.",
+            ]
+            return ProviderAnswer(answer, recommendations, ids, "extractive", None)
         if any(marker in question for marker in ("how many", "total", "count", "overall", "how are")):
             counts = _sentiment_facts(facts)
             answer = (

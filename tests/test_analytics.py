@@ -172,6 +172,35 @@ def test_analytics_overview_aspects_trends_and_review_filters(client) -> None:
     asyncio.run(flow())
 
 
+def test_eda_and_churn_analytics(client) -> None:
+    async def flow() -> None:
+        token, workspace_id, dataset_id = await _prepare_analyzed_workspace(client)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        eda = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/analytics/eda?dataset_id={dataset_id}",
+            headers=headers,
+        )
+        assert eda.status_code == 200
+        assert eda.json()["total_reviews"] == 4
+        assert eda.json()["analyzed_reviews"] == 4
+        assert eda.json()["rating_distribution"]
+        assert eda.json()["text_length_buckets"]
+
+        churn = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/analytics/churn?dataset_id={dataset_id}",
+            headers=headers,
+        )
+        assert churn.status_code == 200
+        summary = churn.json()
+        assert summary["total_scored"] == 4
+        assert summary["high_risk"] + summary["medium_risk"] + summary["low_risk"] == 4
+        assert summary["predictions"]
+        assert all(prediction["reasons"] for prediction in summary["predictions"])
+
+    asyncio.run(flow())
+
+
 def test_analytics_and_reviews_do_not_cross_workspace_ownership(client) -> None:
     async def flow() -> None:
         _, workspace_id, dataset_id = await _prepare_analyzed_workspace(client)

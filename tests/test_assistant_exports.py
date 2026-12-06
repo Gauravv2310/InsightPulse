@@ -131,6 +131,22 @@ def test_assistant_stores_review_citations_and_recommendation_provenance(client)
         assert totals.status_code == 200
         assert "4 imported reviews" in totals.json()["answer"]
 
+        improvement = await client.post(
+            f"/api/v1/assistant/conversations/{conversation_id}/messages",
+            headers=headers,
+            json={"question": "How can we improve the customer experience?"},
+        )
+        assert improvement.status_code == 200
+        assert improvement.json()["recommendations"]
+
+        problem = await client.post(
+            f"/api/v1/assistant/conversations/{conversation_id}/messages",
+            headers=headers,
+            json={"question": "What problem do customers mention most?"},
+        )
+        assert problem.status_code == 200
+        assert "most frequently mentioned" in problem.json()["answer"]
+
     asyncio.run(flow())
 
 

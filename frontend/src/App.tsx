@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiClient } from './api'
-import type { AspectSummary, ConversationDetail, Dataset, DatasetPreview, Overview, ReviewPage, Trend, User, Workspace } from './types'
+import type { AspectSummary, ConversationDetail, Dataset, DatasetPreview, EDASummary, ChurnPredictionSummary, Overview, ReviewPage, Trend, User, Workspace } from './types'
 
-type Page = 'overview' | 'datasets' | 'reviews' | 'assistant'
+type Page = 'overview' | 'datasets' | 'reviews' | 'analysis' | 'churn' | 'assistant'
 
 const navItems: { id: Page; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', icon: '◫' },
   { id: 'datasets', label: 'Datasets', icon: '▤' },
   { id: 'reviews', label: 'Review explorer', icon: '⌕' },
+  { id: 'analysis', label: 'Data analysis', icon: '✳' },
+  { id: 'churn', label: 'Churn prediction', icon: '⌖' },
   { id: 'assistant', label: 'AI assistant', icon: '✳' },
 ]
 
@@ -126,6 +128,8 @@ function App() {
           {page === 'overview' && <OverviewPage api={api} workspace={workspace} onNavigate={setPage} />}
           {page === 'datasets' && <DatasetsPage api={api} workspace={workspace} notify={setToast} setError={setError} />}
           {page === 'reviews' && <ReviewsPage api={api} workspace={workspace} />}
+          {page === 'analysis' && <DataAnalysisPage api={api} workspace={workspace} />}
+          {page === 'churn' && <ChurnPredictionPage api={api} workspace={workspace} />}
           {page === 'assistant' && <AssistantPage api={api} workspace={workspace} />}
         </div>
       </main>
@@ -656,6 +660,36 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
   </>
 }
 
+function DistributionBars({ title, subtitle, rows }: { title: string; subtitle: string; rows: { label: string; count: number; percentage: number }[] }) {
+  const max = Math.max(...rows.map((row) => row.count), 1)
+  return <section className="panel distribution-panel"><div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div></div>{rows.length ? <div className="distribution-bars">{rows.map((row) => <div className="distribution-row" key={row.label}><div><span>{row.label}</span><strong>{row.count}</strong></div><div className="distribution-track"><span style={{ width: `${Math.max(3, row.count / max * 100)}%` }} /></div><small>{row.percentage}%</small></div>)}</div> : <EmptyInline title="No data available" body="Import and analyze a dataset to populate this chart." />}</section>
+}
+
+function DataAnalysisPage({ api, workspace }: { api: ApiClient; workspace: Workspace }) {
+  const [eda, setEda] = useState<EDASummary | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    api.eda(workspace.id).then((result) => { if (active) setEda(result) }).catch((reason: Error) => { if (active) setError(reason.message) }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [api, workspace.id])
+  return <><div className="page-heading"><div><span className="eyebrow">EXPLORATORY DATA ANALYSIS</span><h1>Understand your dataset</h1><p>Data quality, distributions, and text patterns across uploaded reviews.</p></div></div>{error && <div className="error-banner">{error}</div>}<div className="eda-layout">{loading ? <Skeleton /> : eda && <><div className="stat-grid"><StatCard label="TOTAL REVIEWS" value={eda.total_reviews.toLocaleString()} foot="Imported customer records" icon="▤" tone="blue" /><StatCard label="ANALYZED REVIEWS" value={eda.analyzed_reviews.toLocaleString()} foot={`${eda.total_reviews - eda.analyzed_reviews} waiting for analysis`} icon="◉" tone="mint" /><StatCard label="AVERAGE TEXT LENGTH" value={`${eda.average_text_length}`} foot="Characters per review" icon="≈" tone="purple" /><StatCard label="MISSING RATINGS" value={eda.missing_ratings.toLocaleString()} foot={`${eda.missing_dates} missing dates · ${eda.missing_products} missing products`} icon="!" tone="amber" /></div><div className="eda-grid"><DistributionBars title="Rating distribution" subtitle="Customer ratings from the mapped rating column" rows={eda.rating_distribution} /><DistributionBars title="Language distribution" subtitle="Declared or detected source languages" rows={eda.language_distribution} /><DistributionBars title="Review length" subtitle="Character-length buckets" rows={eda.text_length_buckets} /><DistributionBars title="Top products or items" subtitle="Most frequently represented products" rows={eda.product_distribution} /></div></>}</div></>
+}
+
+function ChurnPredictionPage({ api, workspace }: { api: ApiClient; workspace: Workspace }) {
+  const [result, setResult] = useState<ChurnPredictionSummary | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    api.churn(workspace.id).then((summary) => { if (active) setResult(summary) }).catch((reason: Error) => { if (active) setError(reason.message) }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [api, workspace.id])
+  return <><div className="page-heading"><div><span className="eyebrow">CUSTOMER RETENTION SIGNALS</span><h1>Churn risk prediction</h1><p>Explainable risk scores based on ratings, sentiment, and negative feedback themes.</p></div></div>{error && <div className="error-banner">{error}</div>}<div className="churn-layout">{loading ? <Skeleton /> : result && <><div className="stat-grid"><StatCard label="CUSTOMERS SCORED" value={result.total_scored.toLocaleString()} foot="Available review records" icon="◉" tone="blue" /><StatCard label="HIGH RISK" value={result.high_risk.toLocaleString()} foot="Immediate follow-up recommended" icon="!" tone="amber" /><StatCard label="MEDIUM RISK" value={result.medium_risk.toLocaleString()} foot="Monitor and engage" icon="≈" tone="purple" /><StatCard label="LOW RISK" value={result.low_risk.toLocaleString()} foot="No strong warning signals" icon="✓" tone="mint" /></div><section className="panel churn-panel"><div className="panel-heading"><div><h2>Highest-risk customer feedback</h2><p>{result.model_name}</p></div><span className="method-tag">Explainable baseline</span></div><p className="model-method">{result.method}</p>{result.predictions.length ? <div className="risk-list">{result.predictions.map((prediction) => <article className={`risk-card risk-${prediction.risk_level}`} key={prediction.review_id}><div className="risk-card-top"><span className="risk-badge">{prediction.risk_level.toUpperCase()} · {Math.round(prediction.risk_probability * 100)}%</span><small>Review {prediction.review_id.slice(0, 8)}</small></div><p>“{prediction.text}”</p><div className="risk-reasons">{prediction.reasons.map((reason) => <span key={reason}>{reason}</span>)}</div></article>)}</div> : <EmptyInline title="No review records to score" body="Import and analyze reviews before running churn prediction." />}</section></>}</div></>
+}
 function EmptyInline({ title, body }: { title: string; body: string }) { return <div className="empty-inline"><span>⌁</span><strong>{title}</strong><p>{body}</p></div> }
 function Skeleton({ compact = false }: { compact?: boolean }) { return <div className={`skeleton ${compact ? 'compact' : ''}`}><i /><i /><i /></div> }
 function capitalize(value: string) { return value.charAt(0).toUpperCase() + value.slice(1) }
