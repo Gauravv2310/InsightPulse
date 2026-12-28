@@ -13,6 +13,11 @@ class SentimentCount(BaseModel):
     percentage: float
 
 
+class ReviewPhrase(BaseModel):
+    phrase: str
+    count: int
+
+
 class OverviewRead(BaseModel):
     workspace_id: UUID
     dataset_id: UUID | None
@@ -22,6 +27,7 @@ class OverviewRead(BaseModel):
     unanalyzed_reviews: int
     average_rating: float | None
     sentiments: list[SentimentCount]
+    themes: dict[str, list[ReviewPhrase]]
 
 
 class AspectSentimentCount(BaseModel):

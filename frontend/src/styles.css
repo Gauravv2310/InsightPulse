@@ -209,3 +209,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .plan-button:disabled { opacity: .55; cursor: default; }
 .session-top, .dataset-actions { flex-wrap: wrap; }
 .assistant-message p { white-space: pre-line; overflow-wrap: anywhere; }
+
+.scope-controls {display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 18px}
+.scope-controls select {max-width:min(64vw,360px);margin-left:6px}
+.theme-panel {padding:20px;min-width:0}
+.theme-panel h2 {font-size:17px;margin:0}
+.theme-panel p {font-size:13px;color:#596273}
+.theme-panel > div {display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #e3e6ed;overflow-wrap:anywhere}
+.theme-panel strong {color:#303bb5}

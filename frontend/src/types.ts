@@ -11,6 +11,7 @@ export type DatasetPreview = {
   suggested_mapping: Record<string, string | null>
 }
 export type Overview = {
+  themes: Record<string, { phrase: string; count: number }[]>
   workspace_id: string; dataset_id: string | null; dataset_count: number
   total_reviews: number; analyzed_reviews: number; unanalyzed_reviews: number
   average_rating: number | null

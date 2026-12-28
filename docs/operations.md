@@ -84,6 +84,6 @@ npm run build
 | API cannot connect to PostgreSQL | Check `docker compose ps`, the database health status, and `INSIGHTPULSE_DATABASE_URL` (default port `55480`). |
 | Migration reports pending revisions | Run `python -m alembic upgrade head`, then `python -m alembic check`. |
 | Browser reports a network/CORS error | For local development use the Vite proxy and keep the frontend on port `5173`; for a separate origin, list its exact URL in `INSIGHTPULSE_CORS_ORIGINS`. |
-| Rule-based suggestions appear | Check the provenance notice, run `ollama list`, verify the configured model and port, and restart the API after editing `.env`. |
+| Only review evidence appears | Check the provenance notice, run `ollama list`, verify the configured model and port, and restart the API after editing `.env`. |
 | Uploaded file preview/import fails | Use a UTF-8 CSV (UTF-8 BOM accepted) or an XLSX whose data is on the first worksheet, within configured row and byte limits. |
 

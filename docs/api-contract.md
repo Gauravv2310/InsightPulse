@@ -99,7 +99,7 @@ All routes below require bearer authentication and verify workspace ownership. C
 - `GET /api/v1/workspaces/{workspace_id}/exports/reviews.csv[?dataset_id=...]` â€” download review, analysis, and aspect data. Spreadsheet formula-leading cells are escaped.
 - `GET /api/v1/workspaces/{workspace_id}/exports/reviews.pdf[?dataset_id=...]` â€” download a report with aggregate metrics, aspect summaries, up to 30 review evidence examples, and methodology/provenance notes.
 
-The default local provider uses Ollama for evidence-backed questions. Exact totals and fallback plans use `extractive`. The response includes `provider`, `model`, `recommendations`, `citations` and `provenance`. See the README for setup.
+The default local provider uses Ollama for evidence-backed questions. Exact totals and evidence-only fallbacks use `extractive`. The response includes `provider`, `model`, `recommendations`, `citations` and `provenance`. See the README for setup.
 
 ## Browser frontend
 

@@ -137,7 +137,9 @@ def test_assistant_stores_review_citations_and_recommendation_provenance(client)
             json={"question": "How can we improve the customer experience?"},
         )
         assert improvement.status_code == 200
-        assert improvement.json()["recommendations"]
+        assert improvement.json()["recommendations"] == []
+        assert "Delivery was late" in improvement.json()["answer"]
+        assert "Evidence only" in improvement.json()["provenance"]
 
         problem = await client.post(
             f"/api/v1/assistant/conversations/{conversation_id}/messages",
@@ -145,7 +147,8 @@ def test_assistant_stores_review_citations_and_recommendation_provenance(client)
             json={"question": "What problem do customers mention most?"},
         )
         assert problem.status_code == 200
-        assert "most frequently mentioned" in problem.json()["answer"]
+        assert "negative" in problem.json()["answer"]
+        assert problem.json()["citations"]
 
     asyncio.run(flow())
 
@@ -259,7 +262,10 @@ def test_local_action_plan_and_fallback(client, monkeypatch):
             raise httpx.ReadTimeout("timeout")
         output = {
             "answer": "Customers describe late deliveries and helpful support.",
-            "recommendations": ["Send delay alerts and track late orders."] if len(requests) == 1 else [],
+            "recommendations": [{
+                "source": 1, "change": "Send delivery alerts when a shipment runs late.",
+                "metric": "Late orders per week",
+            }] if len(requests) == 1 else [],
         }
         return httpx.Response(200, request=httpx.Request("POST", url),
                               json={"done": True, "message": {"content": json.dumps(output)}})
@@ -283,12 +289,13 @@ def test_local_action_plan_and_fallback(client, monkeypatch):
         assert all(c["dataset_id"] == dataset_id for c in plan["citations"])
         assert plan["provider"] == "ollama"
         assert plan["assistant_message"]["metadata_json"]["recommendations"] == plan["recommendations"]
-        assert plan["recommendations"] == ["Send delay alerts and track late orders."]
+        assert plan["recommendations"] == ["[1] Send delivery alerts when a shipment runs late.  •  Track: Late orders per week"]
         for warning in ("invalid plan", "timed out"):
             fallback = await ask("Suggest solutions for negative delivery reviews")
             assert fallback["provider"] == "extractive"
             assert warning in fallback["provenance"]
-            assert "carrier" in fallback["recommendations"][0]
+            assert not fallback["recommendations"]
+            assert "Delivery was late" in fallback["answer"]
             assert {row["sentiment"] for row in requests[-1]["sample"]} == {"negative"}
         assert not (await ask("Why is packaging negative?"))["citations"]
         assert "4 imported reviews" in (await ask("How many reviews?"))["answer"]
@@ -309,3 +316,95 @@ def test_remote_alias_is_rejected_before_sending_reviews(monkeypatch):
     monkeypatch.setattr(httpx, "post", remote)
     with pytest.raises(AssistantProviderError, match="locally installed"):
         ollama_answer(Settings(ollama_model="local-alias"), EvidenceContext("private", {}, [], []))
+
+
+def test_same_question_uses_only_selected_business_and_all_rows(client, monkeypatch):
+    import json
+    from app.ml import baseline
+
+    monkeypatch.setattr(baseline, "_sentiment_pipeline", lambda: None)
+    settings = client._transport.app.dependency_overrides[get_settings]()
+    settings.assistant_provider = "ollama"
+    prompts = []
+
+    def model(url, **kwargs):
+        request = httpx.Request("POST", url)
+        if url.endswith("/show"):
+            return httpx.Response(200, request=request, json={"details": {}})
+        data = json.loads(kwargs["json"]["messages"][-1]["content"])
+        prompts.append(data)
+        phrase = data["facts"]["themes"]["negative"][0]["phrase"]
+        output = {
+            "answer": "Evidence mentions " + phrase,
+            "recommendations": [
+                {"source": 1, "change": f"Measure {phrase} before each shift.", "metric": "minutes"},
+                {"source": 8, "change": "Fabricate a missing source.", "metric": "minutes"},
+                {"source": 1, "change": "Offer unrelated shipping discounts.", "metric": "orders"},
+            ],
+        }
+        return httpx.Response(200, request=request, json={"done": True, "message": {"content": json.dumps(output)}})
+
+    monkeypatch.setattr(httpx, "post", model)
+
+    async def flow():
+        token, wid, _ = await _make_data(client, "business-owner")
+        headers = {"Authorization": f"Bearer {token}"}
+        question = "Which part of my business should I improve?"
+        for subject in ("table service", "spreadsheet export"):
+            rows = [f"{subject} was slow on day {i}" for i in range(9)]
+            rows += ["Excellent staff", "No comment", "The app was broken"]
+            data = ("review\n" + "\n".join(rows)).encode()
+            upload = await client.post(f"/api/v1/workspaces/{wid}/datasets", headers=headers,
+                                       files={"file": (subject + ".csv", data, "text/csv")})
+            did = upload.json()["dataset"]["id"]
+            for path, payload in [("import", {"review_text": "review"}), ("analysis", {})]:
+                response = await client.post(f"/api/v1/datasets/{did}/{path}", headers=headers, json=payload)
+                assert response.status_code == 200
+            stats = await client.get(f"/api/v1/workspaces/{wid}/analytics/overview?dataset_id={did}", headers=headers)
+            assert stats.json()["themes"]["negative"][0] == {"phrase": subject, "count": 9}
+            thread = await client.post(f"/api/v1/workspaces/{wid}/assistant/conversations",
+                                       headers=headers, json={"dataset_id": did})
+            url = f"/api/v1/assistant/conversations/{thread.json()['id']}/messages"
+            turn = (await client.post(url, headers=headers, json={"question": question})).json()
+            assert turn["provider"] == "ollama"
+            assert len(turn["recommendations"]) == 1
+            assert subject in turn["recommendations"][0]
+            assert all(c["dataset_id"] == did for c in turn["citations"])
+            assert subject in turn["citations"][0]["quote"]
+            assert "9 reviews" in turn["answer"]
+        assert len(prompts) == 2
+        assert "spreadsheet" not in str(prompts[0])
+        assert "table service" not in str(prompts[1])
+
+    asyncio.run(flow())
+
+
+def test_restaurant_question_and_absent_sentiment(client, monkeypatch):
+    from app.ml import baseline
+    monkeypatch.setattr(baseline, "_sentiment_pipeline", lambda: None)
+
+    async def flow():
+        token, wid, _ = await _make_data(client, "restaurant-owner")
+        headers = {"Authorization": f"Bearer {token}"}
+        data = b"review\nSlow table service at lunch\nSlow table service at dinner\nSlow table service in the restaurant\n"
+        upload = await client.post(f"/api/v1/workspaces/{wid}/datasets", headers=headers,
+                                   files={"file": ("reviews.csv", data, "text/csv")})
+        did = upload.json()["dataset"]["id"]
+        thread = await client.post(f"/api/v1/workspaces/{wid}/assistant/conversations",
+                                   headers=headers, json={"dataset_id": did})
+        url = f"/api/v1/assistant/conversations/{thread.json()['id']}/messages"
+
+        async def ask(text):
+            return (await client.post(url, headers=headers, json={"question": text})).json()
+
+        question = "Which part of the restaurant do I have to improve?"
+        assert not (await ask(question))["citations"]
+        await client.post(f"/api/v1/datasets/{did}/import", headers=headers, json={"review_text": "review"})
+        await client.post(f"/api/v1/datasets/{did}/analysis", headers=headers)
+        result = await ask(question)
+        assert "3 reviews" in result["answer"]
+        assert len(result["citations"]) == 3
+        absent = await ask("What are the positive reviews?")
+        assert not absent["citations"] and not absent["recommendations"]
+
+    asyncio.run(flow())

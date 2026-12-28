@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services.themes import Evidence, discover
 from app.models.analysis import AspectResult, SentimentResult
 from app.models.dataset import Dataset, Review
 from app.schemas.analytics import (
@@ -38,7 +39,8 @@ def _review_filters(workspace_id: UUID, dataset_id: UUID | None):
 
 
 def get_overview(
-    db: Session, workspace_id: UUID, dataset_id: UUID | None = None
+    db: Session, workspace_id: UUID, dataset_id: UUID | None = None,
+    *, evidence: Evidence | None = None,
 ) -> OverviewRead:
     _dataset_scope(db, workspace_id, dataset_id)
     conditions = _review_filters(workspace_id, dataset_id)
@@ -81,6 +83,7 @@ def get_overview(
         unanalyzed_reviews=int(total_reviews - analyzed_total),
         average_rating=round(float(average_rating), 2) if average_rating is not None else None,
         sentiments=sentiments,
+        themes=(evidence or discover(db, workspace_id, dataset_id)).themes,
     )
 
 

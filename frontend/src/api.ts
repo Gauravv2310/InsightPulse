@@ -62,8 +62,8 @@ export class ApiClient {
   deleteDataset(id: string) {
     return this.request<void>(`/datasets/${id}`, { method: 'DELETE' })
   }
-  overview(workspaceId: string) {
-    return this.request<Overview>(`/workspaces/${workspaceId}/analytics/overview`)
+  overview(workspaceId: string, datasetId = '') {
+    return this.request<Overview>(`/workspaces/${workspaceId}/analytics/overview${datasetId ? '?dataset_id=' + datasetId : ''}`)
   }
   aspects(workspaceId: string) {
     return this.request<AspectSummary[]>(`/workspaces/${workspaceId}/analytics/aspects`)
@@ -110,7 +110,7 @@ export class ApiClient {
     link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
-  trends(workspaceId: string, granularity: string) {
-    return this.request<Trend[]>(`/workspaces/${workspaceId}/analytics/trends?granularity=${granularity}`)
+  trends(workspaceId: string, granularity: string, datasetId = '') {
+    return this.request<Trend[]>(`/workspaces/${workspaceId}/analytics/trends?granularity=${granularity}${datasetId ? '&dataset_id=' + datasetId : ''}`)
   }
 }

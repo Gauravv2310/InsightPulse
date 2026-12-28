@@ -173,7 +173,7 @@ def analyze_review(text: str, declared_language: str | None = None) -> ReviewPre
         prediction_model, prediction_version = "insightpulse-spanish-lexicon", "1.0"
     elif language == "en":
         positive, negative = _score(tokens, language)
-        if (positive == 0 and negative == 0) or _sentiment_pipeline() is None:
+        if _sentiment_pipeline() is None:
             sentiment, confidence = _label_and_confidence(positive, negative)
             prediction_model, prediction_version = "insightpulse-en-lexicon", "1.0"
         else:
