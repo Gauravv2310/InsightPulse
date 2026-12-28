@@ -41,7 +41,7 @@ def client() -> Generator[httpx.AsyncClient, None, None]:
             yield session
 
     upload_dir = Path.cwd() / ".test-uploads" / uuid4().hex
-    test_settings = Settings(jwt_secret_key=TEST_SECRET, upload_dir=upload_dir)
+    test_settings = Settings(jwt_secret_key=TEST_SECRET, upload_dir=upload_dir, assistant_provider="extractive")
     application.dependency_overrides[get_db] = override_db
     application.dependency_overrides[require_jwt_secret] = lambda: test_settings
     application.dependency_overrides[get_settings] = lambda: test_settings
@@ -233,3 +233,79 @@ def test_phase8_integrated_customer_feedback_flow(client) -> None:
         assert pdf_export.content.startswith(b"%PDF-")
 
     asyncio.run(flow())
+
+
+def test_local_action_plan_and_fallback(client, monkeypatch):
+    import json
+    from app.ml import baseline
+
+    monkeypatch.setattr(baseline, "_sentiment_pipeline", lambda: None)
+    settings = client._transport.app.dependency_overrides[get_settings]()
+    settings.assistant_provider = "ollama"
+    settings.ollama_model = "mistral"
+    requests = []
+
+    def generate(url, **kwargs):
+        if url.endswith("/api/show"):
+            assert kwargs["json"] == {"model": "mistral"}
+            return httpx.Response(200, request=httpx.Request("POST", url), json={"details": {}})
+        assert url == f"http://127.0.0.1:{settings.ollama_port}/api/chat"
+        assert kwargs["trust_env"] is False
+        body = kwargs["json"]
+        assert not body["stream"] and body["model"] == "mistral"
+        data = json.loads(body["messages"][-1]["content"])
+        requests.append(data)
+        if len(requests) == 3:
+            raise httpx.ReadTimeout("timeout")
+        output = {
+            "answer": "Customers describe late deliveries and helpful support.",
+            "recommendations": ["Send delay alerts and track late orders."] if len(requests) == 1 else [],
+        }
+        return httpx.Response(200, request=httpx.Request("POST", url),
+                              json={"done": True, "message": {"content": json.dumps(output)}})
+
+    monkeypatch.setattr(httpx, "post", generate)
+
+    async def flow():
+        token, workspace_id, dataset_id = await _make_data(client, "ollama-test")
+        headers = {"Authorization": f"Bearer {token}"}
+        thread = await client.post(f"/api/v1/workspaces/{workspace_id}/assistant/conversations",
+                                   headers=headers, json={"dataset_id": dataset_id})
+        url = f"/api/v1/assistant/conversations/{thread.json()['id']}/messages"
+
+        async def ask(question):
+            response = await client.post(url, headers=headers, json={"question": question})
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        plan = await ask("Why are reviews negative or positive? Give solutions.")
+        assert {c["sentiment"] for c in plan["citations"]} == {"negative", "positive"}
+        assert all(c["dataset_id"] == dataset_id for c in plan["citations"])
+        assert plan["provider"] == "ollama"
+        assert plan["assistant_message"]["metadata_json"]["recommendations"] == plan["recommendations"]
+        assert plan["recommendations"] == ["Send delay alerts and track late orders."]
+        for warning in ("invalid plan", "timed out"):
+            fallback = await ask("Suggest solutions for negative delivery reviews")
+            assert fallback["provider"] == "extractive"
+            assert warning in fallback["provenance"]
+            assert "carrier" in fallback["recommendations"][0]
+            assert {row["sentiment"] for row in requests[-1]["sample"]} == {"negative"}
+        assert not (await ask("Why is packaging negative?"))["citations"]
+        assert "4 imported reviews" in (await ask("How many reviews?"))["answer"]
+        assert len(requests) == 3
+
+    asyncio.run(flow())
+
+
+def test_remote_alias_is_rejected_before_sending_reviews(monkeypatch):
+    from app.services.assistant import AssistantProviderError, EvidenceContext, ollama_answer
+
+    def remote(url, **kwargs):
+        assert url.endswith("/api/show")
+        assert kwargs["json"] == {"model": "local-alias"}
+        return httpx.Response(200, request=httpx.Request("POST", url),
+                              json={"remote_host": "https://example.invalid"})
+
+    monkeypatch.setattr(httpx, "post", remote)
+    with pytest.raises(AssistantProviderError, match="locally installed"):
+        ollama_answer(Settings(ollama_model="local-alias"), EvidenceContext("private", {}, [], []))

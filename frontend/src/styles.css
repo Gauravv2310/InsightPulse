@@ -192,3 +192,20 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 /* EDA and churn-risk surfaces */
 .eda-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}.distribution-panel{min-height:220px}.distribution-bars{display:flex;flex-direction:column;gap:12px;margin-top:18px}.distribution-row{display:grid;grid-template-columns:150px minmax(60px,1fr) 44px;align-items:center;gap:10px;font-size:13px}.distribution-row>div:first-child{display:flex;justify-content:space-between;gap:8px;color:#596273}.distribution-row strong{color:#151518}.distribution-track{height:8px;border-radius:8px;background:#EEF0F3;overflow:hidden}.distribution-track span{display:block;height:100%;border-radius:8px;background:#4D58D5}.distribution-row small{text-align:right;color:#596273}.churn-layout{margin-top:16px}.churn-panel{margin-top:16px}.method-tag{border:1px solid #D3D4D4;border-radius:5px;padding:7px 9px;color:#070A68;font-size:11px;font-weight:800}.model-method{margin:14px 0 18px;padding:10px 12px;border-radius:6px;background:#f4f5f6;color:#596273;font-size:13px}.risk-list{display:grid;gap:10px}.risk-card{padding:14px;border:1px solid #D3D4D4;border-left-width:4px;border-radius:7px;background:#fff}.risk-card.risk-high{border-left-color:#e97182}.risk-card.risk-medium{border-left-color:#e5ae50}.risk-card.risk-low{border-left-color:#2bb589}.risk-card-top{display:flex;justify-content:space-between;align-items:center}.risk-card-top small{color:#596273}.risk-badge{border-radius:20px;padding:5px 8px;background:#f4f5f6;color:#070A68;font-size:11px;font-weight:800}.risk-card p{margin:10px 0;color:#151518;font-size:14px;line-height:1.55}.risk-reasons{display:flex;flex-wrap:wrap;gap:6px}.risk-reasons span{border-radius:20px;padding:5px 8px;background:#EEF0F3;color:#596273;font-size:11px}
 @media(max-width:800px){.eda-grid{grid-template-columns:1fr}.distribution-row{grid-template-columns:120px minmax(50px,1fr) 42px}}
+
+.plan-button {
+  margin-left: auto;
+  border: 0;
+  border-radius: 7px;
+  padding: 10px 14px;
+  background: #303bb5;
+  color: white;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.plan-button:hover:not(:disabled) { background: #171f87; }
+.plan-button:disabled { opacity: .55; cursor: default; }
+.session-top, .dataset-actions { flex-wrap: wrap; }
+.assistant-message p { white-space: pre-line; overflow-wrap: anywhere; }

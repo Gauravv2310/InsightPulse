@@ -13,7 +13,10 @@ const navItems: { id: Page; label: string; icon: string }[] = [
   { id: 'assistant', label: 'AI assistant', icon: '✳' },
 ]
 
+const planPrompt = 'Why are reviews negative or positive? Suggest concrete fixes, strengths to preserve and metrics to track.'
+
 function App() {
+  const [planDataset, setPlanDataset] = useState<Dataset | null>(null)
   const [token, setToken] = useState<string | null>(() => sessionStorage.getItem('insightpulse-token'))
   const [user, setUser] = useState<User | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -103,7 +106,7 @@ function App() {
         <span className="eyebrow nav-heading">WORKSPACE</span>
         <nav className="main-nav" aria-label="Main navigation">
           {navItems.map((item) => (
-            <button className={`nav-item ${page === item.id ? 'active' : ''}`} key={item.id} onClick={() => { setPage(item.id); setError('') }}>
+            <button className={`nav-item ${page === item.id ? 'active' : ''}`} key={item.id} onClick={() => { setPlanDataset(null); setPage(item.id); setError('') }}>
               <span className="nav-icon">{item.icon}</span>{item.label}
             </button>
           ))}
@@ -126,11 +129,11 @@ function App() {
         <div className="page-content">
           {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
           {page === 'overview' && <OverviewPage api={api} workspace={workspace} onNavigate={setPage} />}
-          {page === 'datasets' && <DatasetsPage api={api} workspace={workspace} notify={setToast} setError={setError} />}
+          {page === 'datasets' && <DatasetsPage onPlan={(dataset) => { setPlanDataset(dataset); setPage('assistant') }} api={api} workspace={workspace} notify={setToast} setError={setError} />}
           {page === 'reviews' && <ReviewsPage api={api} workspace={workspace} />}
           {page === 'analysis' && <DataAnalysisPage api={api} workspace={workspace} />}
           {page === 'churn' && <ChurnPredictionPage api={api} workspace={workspace} />}
-          {page === 'assistant' && <AssistantPage api={api} workspace={workspace} />}
+          {page === 'assistant' && <AssistantPage key={workspace.id} initialDataset={planDataset?.workspace_id === workspace.id ? planDataset : null} api={api} workspace={workspace} />}
         </div>
       </main>
       {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}
@@ -284,7 +287,7 @@ function AspectBars({ aspects }: { aspects: AspectSummary[] }) {
   return <div className="aspect-bars">{rows.map((aspect) => { const negative = aspect.sentiments.find((item) => item.sentiment === 'negative')?.count ?? 0; const positive = aspect.sentiments.find((item) => item.sentiment === 'positive')?.count ?? 0; return <div className="aspect-row" key={aspect.aspect_name}><div className="aspect-label"><span>{capitalize(aspect.aspect_name)}</span><strong>{aspect.mention_count}</strong></div><div className="aspect-track"><span style={{ width: `${Math.max(8, aspect.mention_count / max * 100)}%` }} /></div><small><i className="positive-dot" />{positive} positive <i className="negative-dot" />{negative} negative</small></div> })}</div>
 }
 
-function DatasetsPage({ api, workspace, notify, setError }: { api: ApiClient; workspace: Workspace; notify: (message: string) => void; setError: (message: string) => void }) {
+function DatasetsPage({ api, workspace, notify, setError, onPlan }: { onPlan: (dataset: Dataset) => void; api: ApiClient; workspace: Workspace; notify: (message: string) => void; setError: (message: string) => void }) {
   const [datasets, setDatasets] = useState<Dataset[]>([])
   const [preview, setPreview] = useState<DatasetPreview | null>(null)
   const [mapping, setMapping] = useState<Record<string, string | null>>({})
@@ -346,7 +349,9 @@ function DatasetsPage({ api, workspace, notify, setError }: { api: ApiClient; wo
         <div className="mapping-help"><strong>What columns work best?</strong><p>Review text is required. Rating, date, product, and language add useful context but are optional.</p></div>
       </section>
       <section className="panel dataset-list-panel"><div className="panel-heading"><div><span className="eyebrow">YOUR SOURCES</span><h2>Workspace datasets</h2><p>{datasets.length} dataset{datasets.length === 1 ? '' : 's'} in {workspace.name}</p></div><span className="dataset-count">{datasets.length.toString().padStart(2, '0')}</span></div>
-        {loading ? <Skeleton compact /> : datasets.length ? <div className="dataset-list">{datasets.map((dataset) => <div className="dataset-row" key={dataset.id}><span className="file-icon">{dataset.filename.toLowerCase().endsWith('.xlsx') ? 'X' : 'C'}</span><div className="dataset-copy"><strong>{dataset.name}</strong><small>{dataset.filename} · {dataset.row_count.toLocaleString()} reviews</small></div><span className={`status-pill status-${dataset.status}`}>{dataset.status === 'complete' ? 'Analyzed' : dataset.row_count ? 'Ready' : 'Needs mapping'}</span><div className="dataset-actions">{dataset.row_count > 0 && <button className="mini-action" disabled={!!workingId} onClick={() => analyze(dataset)}>{workingId === dataset.id ? 'Working…' : dataset.status === 'complete' ? 'Re-analyze' : 'Analyze →'}</button>}<button className="danger-action" disabled={!!workingId} onClick={() => void deleteDataset(dataset)} aria-label={`Delete ${dataset.name}`}>{workingId === dataset.id ? 'Deleting…' : 'Delete'}</button></div></div>)}</div> : <div className="list-empty"><div className="empty-symbol">▤</div><strong>No datasets yet</strong><span>Upload a file or start with synthetic demo reviews.</span></div>}
+        {loading ? <Skeleton compact /> : datasets.length ? <div className="dataset-list">{datasets.map((dataset) => <div className="dataset-row" key={dataset.id}><span className="file-icon">{dataset.filename.toLowerCase().endsWith('.xlsx') ? 'X' : 'C'}</span><div className="dataset-copy"><strong>{dataset.name}</strong><small>{dataset.filename} · {dataset.row_count.toLocaleString()} reviews</small></div><span className={`status-pill status-${dataset.status}`}>{dataset.status === 'complete' ? 'Analyzed' : dataset.row_count ? 'Ready' : 'Needs mapping'}</span><div className="dataset-actions">
+          {dataset.status === 'complete' && <button className="mini-action" disabled={!!workingId} onClick={() => onPlan(dataset)}>Action plan →</button>}
+          {dataset.row_count > 0 && <button className="mini-action" disabled={!!workingId} onClick={() => analyze(dataset)}>{workingId === dataset.id ? 'Working…' : dataset.status === 'complete' ? 'Re-analyze' : 'Analyze →'}</button>}<button className="danger-action" disabled={!!workingId} onClick={() => void deleteDataset(dataset)} aria-label={`Delete ${dataset.name}`}>{workingId === dataset.id ? 'Deleting…' : 'Delete'}</button></div></div>)}</div> : <div className="list-empty"><div className="empty-symbol">▤</div><strong>No datasets yet</strong><span>Upload a file or start with synthetic demo reviews.</span></div>}
       </section>
     </div>
     {preview && <section className="panel preview-panel"><div className="panel-heading"><div><span className="eyebrow">STEP 2 · CHECK THE SHAPE</span><h2>Preview and map columns</h2><p>{preview.dataset.filename} · {preview.columns.length} columns · sample of {preview.preview_rows.length} rows</p></div><button className="icon-button" onClick={() => setPreview(null)} aria-label="Close preview">×</button></div>
@@ -404,11 +409,11 @@ function ReviewsPage({ api, workspace }: { api: ApiClient; workspace: Workspace 
   </>
 }
 
-function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspace }) {
+function AssistantPage({ api, workspace, initialDataset }: { initialDataset: Dataset | null; api: ApiClient; workspace: Workspace }) {
   const [conversations, setConversations] = useState<{ id: string; updated_at: string; dataset_id: string | null }[]>([])
   const [datasets, setDatasets] = useState<Dataset[]>([])
   const [conversation, setConversation] = useState<ConversationDetail | null>(null)
-  const [datasetId, setDatasetId] = useState('')
+  const [datasetId, setDatasetId] = useState(initialDataset?.id ?? '')
   const [question, setQuestion] = useState('')
   const [historyQuery, setHistoryQuery] = useState('')
   const [busy, setBusy] = useState(false)
@@ -423,7 +428,7 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
     let active = true
     setHistoryLoading(true)
     setConversation(null)
-    setQuestion('')
+    setQuestion(initialDataset ? planPrompt : '')
     setNotice('')
     setError('')
     Promise.all([api.conversations(workspace.id), api.datasets(workspace.id)])
@@ -436,7 +441,7 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
       .catch((reason: Error) => { if (active) setError(reason.message) })
       .finally(() => { if (active) setHistoryLoading(false) })
     return () => { active = false }
-  }, [api, workspace.id])
+  }, [api, workspace.id, initialDataset])
 
   useEffect(() => {
     messageEnd.current?.scrollIntoView({ block: 'end', behavior: 'auto' })
@@ -449,7 +454,8 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
       const opened = await api.conversation(id)
       setConversation(opened)
       setDatasetId(opened.dataset_id ?? '')
-      setNotice('')
+      const last = opened.messages[opened.messages.length - 1]
+      setNotice(String(last?.metadata_json?.provenance ?? ''))
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not open conversation.')
     } finally {
@@ -480,8 +486,8 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
     }
   }
 
-  async function submitQuestion() {
-    if (busy || question.trim().length < 3) return
+  async function submitQuestion(prompt = question) {
+    if (busy || prompt.trim().length < 3) return
     setBusy(true)
     setError('')
     setNotice('')
@@ -491,7 +497,7 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
         const created = await api.createConversation(workspace.id, datasetId || null)
         activeConversation = { ...created, messages: [] }
       }
-      const turn = await api.ask(activeConversation.id, question.trim())
+      const turn = await api.ask(activeConversation.id, prompt.trim())
       const updated: ConversationDetail = {
         ...activeConversation,
         updated_at: new Date().toISOString(),
@@ -538,14 +544,14 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
       <aside className="assistant-history">
         <div className="history-heading">
           <div><span className="eyebrow">YOUR SPACE</span><strong>Conversations</strong></div>
-          <button className="new-chat-button" onClick={startConversation} aria-label="Start a new conversation">+ New</button>
+          <button className="new-chat-button" disabled={busy} onClick={startConversation} aria-label="Start a new conversation">+ New</button>
         </div>
         <label className="history-search">
           <span className="sr-only">Search conversations</span>
           <span className="search-mark" aria-hidden="true" />
           <input value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="Find a conversation" />
         </label>
-        <button className={'history-item ' + (!conversation ? 'selected' : '')} onClick={startConversation}>
+        <button className={'history-item ' + (!conversation ? 'selected' : '')} disabled={busy} onClick={startConversation}>
           <span className="history-bubble">+</span>
           <span><strong>New conversation</strong><small>Start with a question</small></span>
         </button>
@@ -553,7 +559,7 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
         <div className="history-list">
           {historyLoading && <p className="history-empty">Loading conversations...</p>}
           {!historyLoading && visibleConversations.map((item) => (
-            <button key={item.id} className={'history-item ' + (conversation?.id === item.id ? 'selected' : '')} onClick={() => void openConversation(item.id)}>
+            <button key={item.id} className={'history-item ' + (conversation?.id === item.id ? 'selected' : '')} disabled={busy} onClick={() => void openConversation(item.id)}>
               <span className="history-bubble">&gt;</span>
               <span>
                 <strong>{item.dataset_id ? datasets.find((dataset) => dataset.id === item.dataset_id)?.name ?? 'Dataset conversation' : 'Workspace conversation'}</strong>
@@ -575,7 +581,8 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
         <div className="session-top">
           <div className="assistant-mini">IP</div>
           <div className="session-title"><strong>{conversation ? 'Conversation' : 'New conversation'}</strong><small>{activeDataset ? 'Scoped to ' + activeDataset.name : 'Searching all workspace reviews'}</small></div>
-          <span className="grounded-tag"><i /> GROUNDED IN REVIEWS</span>
+          <button className="plan-button" disabled={busy || historyLoading || !(activeDataset?.row_count ?? reviewCount)}
+            onClick={() => void submitQuestion(planPrompt)}>Generate action plan</button>
         </div>
         <div className={'message-scroll ' + (conversation?.messages.length ? 'has-messages' : 'is-empty')}>
           {!conversation?.messages.length && (
@@ -587,7 +594,7 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
               </div>
               <div className="assistant-stats">
                 <div><strong>{datasets.length}</strong><span>datasets</span></div>
-                <div><strong>{reviewCount}</strong><span>reviews in scope</span></div>
+                <div><strong>{activeDataset?.row_count ?? reviewCount}</strong><span>reviews in scope</span></div>
                 <div><strong>{conversations.length}</strong><span>conversations</span></div>
               </div>
               <div className="prompt-section-heading"><strong>Explore a topic</strong><span>Choose a question to fill the composer</span></div>
@@ -612,8 +619,8 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
               <div className="assistant-mini">IP</div>
               <div className="assistant-message">
                 <div className="assistant-message-tools">
-                  <span>INSIGHTPULSE RESPONSE</span>
-                  <button onClick={() => void copyText(message.id, message.content, 'answer')} aria-label="Copy answer">
+                  <span>{message.metadata_json?.provider === 'ollama' ? 'Ollama · ' + String(message.metadata_json.model) : 'Review analysis'}</span>
+                  <button onClick={() => void copyText(message.id, [message.content, ...(Array.isArray(message.metadata_json?.recommendations) ? message.metadata_json.recommendations.map((step, i) => (i + 1) + '. ' + String(step)) : [])].join('\n'), 'answer')} aria-label="Copy answer">
                     {copiedMessageId === message.id ? 'Copied' : 'Copy answer'}
                   </button>
                 </div>
@@ -645,15 +652,15 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
         </div>
         {notice && <div className="assistant-notice"><span>Evidence used</span>{notice}</div>}
         <form className="assistant-composer" onSubmit={send}>
-          {!conversation && <label className="context-select"><span>Search in</span><select value={datasetId} onChange={(event) => setDatasetId(event.target.value)}><option value="">All workspace reviews</option>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name} - {dataset.row_count} reviews</option>)}</select></label>}
+          {!conversation && <label className="context-select"><span>Search in</span><select disabled={busy} value={datasetId} onChange={(event) => setDatasetId(event.target.value)}><option value="">All workspace reviews</option>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name} - {dataset.row_count} reviews</option>)}</select></label>}
           <div className="composer-input">
-            <textarea ref={questionInput} rows={2} maxLength={1200} value={question} onChange={(event) => setQuestion(event.target.value)}
+            <textarea disabled={busy} ref={questionInput} rows={2} maxLength={1200} value={question} onChange={(event) => setQuestion(event.target.value)}
               onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitQuestion() } }}
               placeholder="Ask a question about your customer feedback..." aria-label="Your question" />
             <button aria-label="Send question" disabled={busy || question.trim().length < 3}>{busy ? '...' : '>'}</button>
           </div>
           <div className="composer-foot"><span>Enter to send - Shift + Enter for a new line. Answers cite review evidence.</span><small>{question.length}/1200</small></div>
-          <div className="assistant-privacy-note">If OpenAI is enabled in server settings, retrieved review excerpts and metrics are sent to OpenAI.</div>
+          <div className="assistant-privacy-note">Analysis runs locally. Copy answer includes the suggested next steps.</div>
         </form>
       </div>
     </section>

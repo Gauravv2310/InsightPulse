@@ -144,7 +144,7 @@ def test_analysis_job_persists_results_and_enforces_owner_scope(client) -> None:
         )
         assert {result["model_name"] for result in all_results} <= {
             "airzipm/sentiment-analysis-muril-v2", "insightpulse-spanish-lexicon",
-            "unsupported-language",
+            "unsupported-language", "insightpulse-en-lexicon",
         }
 
         other_token, _ = await _create_account_workspace(client, "analysis-other")
@@ -178,3 +178,14 @@ def test_evaluation_is_explicitly_separate_and_never_imports_examples(client) ->
         assert datasets.json() == []
 
     asyncio.run(flow())
+
+
+def test_english_article_and_offline_prediction(monkeypatch):
+    from app.ml import baseline
+
+    monkeypatch.setattr(baseline, "_sentiment_pipeline", lambda: None)
+    prediction = analyze_review("The delivery was late.")
+    assert prediction.language == "en"
+    assert prediction.sentiment == "negative"
+    assert prediction.model_name == "insightpulse-en-lexicon"
+    assert analyze_review("Product bahut achha hai").language == "hinglish"

@@ -94,12 +94,12 @@ All routes below require bearer authentication and verify workspace ownership. C
 
 - `POST /api/v1/workspaces/{workspace_id}/assistant/conversations` â€” create a conversation, optionally scoped to an owned `dataset_id`.
 - `GET /api/v1/workspaces/{workspace_id}/assistant/conversations` â€” list the caller's conversations in that workspace.
-- `GET /api/v1/workspaces/{workspace_id}/assistant/conversations/{conversation_id}` â€” read a conversation and its messages.
-- `POST /api/v1/workspaces/{workspace_id}/assistant/conversations/{conversation_id}/messages` â€” ask a question; response includes the user and assistant messages, citations, and provenance. Retrieved content is restricted to the selected workspace/dataset. When there is no relevant evidence, the local provider says so instead of inventing a claim.
+- `GET /api/v1/assistant/conversations/{conversation_id}` â€” read a conversation and its messages.
+- `POST /api/v1/assistant/conversations/{conversation_id}/messages` â€” ask a question; response includes the user and assistant messages, citations, and provenance. Retrieved content is restricted to the selected workspace/dataset. When there is no relevant evidence, the local provider says so instead of inventing a claim.
 - `GET /api/v1/workspaces/{workspace_id}/exports/reviews.csv[?dataset_id=...]` â€” download review, analysis, and aspect data. Spreadsheet formula-leading cells are escaped.
 - `GET /api/v1/workspaces/{workspace_id}/exports/reviews.pdf[?dataset_id=...]` â€” download a report with aggregate metrics, aspect summaries, up to 30 review evidence examples, and methodology/provenance notes.
 
-The assistant defaults to the deterministic local extractive provider. If `INSIGHTPULSE_ASSISTANT_PROVIDER=openai` is configured, retrieved review excerpts and related metrics are sent to the configured OpenAI Responses API model; the request sets `store=false`. Configure this only when that data transfer is acceptable. The optional provider was not exercised without a user API key. See [OpenAI Responses API](https://platform.openai.com/docs/api-reference/responses) for the provider endpoint contract.
+The default local provider uses Ollama for evidence-backed questions. Exact totals and fallback plans use `extractive`. The response includes `provider`, `model`, `recommendations`, `citations` and `provenance`. See the README for setup.
 
 ## Browser frontend
 
