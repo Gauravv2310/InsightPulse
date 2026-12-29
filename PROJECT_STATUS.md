@@ -34,7 +34,7 @@
 
 - English/Hindi/Hinglish sentiment uses a community-provided pretrained Transformer; Spanish uses a deterministic lexicon. The model is not validated against this project's own labeled review set. Aspect sentiment still uses lightweight lexicon rules. Confidence is not calibrated, and the 15-example evaluation set is only a smoke check.
 - PyTorch/Transformers and a one-time model download are required before the first English/Hindi/Hinglish analysis; first use needs internet access and additional disk space.
-- The default assistant is local and extractive. Optional OpenAI mode sends retrieved review excerpts and metrics to OpenAI; it has not been live-verified with an API key.
+- The assistant uses local Ollama on the FastAPI host. See the README for configuration and fallback behavior.
 - Analysis runs synchronously in the API process; there is no background worker.
 - Uploaded files use local filesystem storage under `uploads/`; production object storage is not implemented.
 - Backups are not automated, and restore has not been rehearsed.

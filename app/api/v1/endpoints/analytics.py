@@ -15,12 +15,20 @@ from app.models.dataset import Dataset, Review
 from app.models.user import User, Workspace
 from app.schemas.analytics import (
     AspectSummary,
+    ChurnPredictionSummary,
+    EDASummary,
     OverviewRead,
     ReviewExploreRead,
     ReviewPage,
     TrendPoint,
 )
-from app.services.analytics import get_aspect_summary, get_overview, get_review_trends
+from app.services.analytics import (
+    get_aspect_summary,
+    get_churn_predictions,
+    get_eda_summary,
+    get_overview,
+    get_review_trends,
+)
 
 router = APIRouter(tags=["analytics", "reviews"])
 
@@ -190,3 +198,28 @@ def explore_reviews(
         page_size=page_size,
         pages=(int(total) + page_size - 1) // page_size,
     )
+
+
+@router.get("/workspaces/{workspace_id}/analytics/eda", response_model=EDASummary)
+def analytics_eda(
+    workspace_id: UUID,
+    dataset_id: UUID | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> EDASummary:
+    _owned_workspace(db, workspace_id, user)
+    _check_dataset_scope(db, workspace_id, dataset_id)
+    return get_eda_summary(db, workspace_id, dataset_id)
+
+
+@router.get("/workspaces/{workspace_id}/analytics/churn", response_model=ChurnPredictionSummary)
+def analytics_churn(
+    workspace_id: UUID,
+    dataset_id: UUID | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ChurnPredictionSummary:
+    _owned_workspace(db, workspace_id, user)
+    _check_dataset_scope(db, workspace_id, dataset_id)
+    return get_churn_predictions(db, workspace_id, dataset_id, limit)

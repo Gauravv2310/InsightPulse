@@ -8,7 +8,7 @@
 - No hosting provider, production domain, CI/CD pipeline, TLS termination, or production secrets store has been selected or configured.
 - The current upload store is a local filesystem path. It needs durable, access-controlled storage and a backup plan for multi-instance hosting.
 - Dataset analysis executes synchronously in the API process. Larger workloads need a background job system before scaling worker load independently.
-- OpenAI is optional. If enabled, retrieved review text and metrics are sent to OpenAI.
+- The assistant uses local Ollama on the FastAPI host. See the README for configuration and fallback behavior.
 
 ## Release preparation checklist
 

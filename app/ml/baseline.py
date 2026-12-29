@@ -1,10 +1,12 @@
 """Transformer sentiment inference plus lightweight aspect evidence extraction."""
 
-from functools import lru_cache
-import os
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
+
+from app.core.config import get_settings
 
 MODEL_NAME = "airzipm/sentiment-analysis-muril-v2"
 MODEL_VERSION = "v2"
@@ -25,7 +27,7 @@ LEXICONS = {
 HINGLISH_MARKERS = {
     "acha", "accha", "achha", "bahut", "bohot", "bilkul", "bekar", "bakwas",
     "badiya", "badhiya", "sahi", "kharaab", "kharab", "nahi", "nahin", "nhi",
-    "hai", "tha", "thi", "the", "mera", "meri", "mujhe", "apka", "aapka",
+    "hai", "tha", "thi", "mera", "meri", "mujhe", "apka", "aapka",
     "paisa", "paise", "seva", "samaan", "sundar", "mast", "ghatiya", "pasand",
 }
 HINGLISH_NEGATORS = {"nahi", "nahin", "nhi", "mat"}
@@ -96,16 +98,19 @@ def _sentiment_pipeline():
     """Load the model once; Transformers downloads it on first use."""
     try:
         from transformers import pipeline
-    except ImportError as exc:
-        raise RuntimeError(
-            "Sentiment model dependencies are missing. Install requirements.txt and retry."
-        ) from exc
-    model_id = os.getenv("INSIGHTPULSE_SENTIMENT_MODEL", MODEL_NAME)
-    return pipeline("text-classification", model=model_id, truncation=True, max_length=128)
+        return pipeline("text-classification", model=get_settings().sentiment_model,
+                        truncation=True, max_length=128)
+    # Transformers may raise AttributeError when only the config is cached.
+    except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as exc:
+        logging.getLogger(__name__).warning("Sentiment model unavailable: %s", exc)
+        return None
 
 
 def _transformer_prediction(text: str) -> tuple[str, float]:
-    output = _sentiment_pipeline()(text[:4000])[0]
+    classifier = _sentiment_pipeline()
+    if classifier is None:
+        raise RuntimeError("Sentiment model unavailable. Install the model and restart the API.")
+    output = classifier(text[:4000])[0]
     raw_label = str(output["label"]).casefold()
     label = next((name for name in ("positive", "negative", "neutral") if name in raw_label), None)
     if label is None and raw_label.startswith("label_"):
@@ -147,13 +152,36 @@ def analyze_review(text: str, declared_language: str | None = None) -> ReviewPre
     if language not in LEXICONS and language not in {"hinglish", "hi"}:
         return ReviewPrediction(language="unknown", sentiment="unknown", confidence=None, aspects=(), model_name="unsupported-language", model_version="1.0")
     tokens = tokenize(text)
-    if language == "es":
+    if language == "hinglish":
+        positive = sum(token in HINGLISH_POSITIVE for token in tokens)
+        negative = sum(token in HINGLISH_NEGATIVE for token in tokens)
+        for index, token in enumerate(tokens):
+            if token in HINGLISH_POSITIVE | HINGLISH_NEGATIVE:
+                prior = set(tokens[max(0, index - NEGATION_WINDOW):index])
+                if prior & HINGLISH_NEGATORS:
+                    if token in HINGLISH_POSITIVE:
+                        positive -= 1
+                        negative += 1
+                    else:
+                        negative -= 1
+                        positive += 1
+        sentiment, confidence = _label_and_confidence(positive, negative)
+        prediction_model, prediction_version = "insightpulse-hinglish-lexicon", "1.0"
+    elif language == "es":
         positive, negative = _score(tokens, language)
         sentiment, confidence = _label_and_confidence(positive, negative)
         prediction_model, prediction_version = "insightpulse-spanish-lexicon", "1.0"
+    elif language == "en":
+        positive, negative = _score(tokens, language)
+        if _sentiment_pipeline() is None:
+            sentiment, confidence = _label_and_confidence(positive, negative)
+            prediction_model, prediction_version = "insightpulse-en-lexicon", "1.0"
+        else:
+            sentiment, confidence = _transformer_prediction(text)
+            prediction_model, prediction_version = get_settings().sentiment_model, MODEL_VERSION
     else:
         sentiment, confidence = _transformer_prediction(text)
-        prediction_model, prediction_version = MODEL_NAME, MODEL_VERSION
+        prediction_model, prediction_version = get_settings().sentiment_model, MODEL_VERSION
 
     aspect_predictions: list[AspectPrediction] = []
     sentences = [segment.strip() for segment in re.split(r"(?<=[.!?])\s+", text) if segment.strip()]

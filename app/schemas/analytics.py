@@ -13,6 +13,11 @@ class SentimentCount(BaseModel):
     percentage: float
 
 
+class ReviewPhrase(BaseModel):
+    phrase: str
+    count: int
+
+
 class OverviewRead(BaseModel):
     workspace_id: UUID
     dataset_id: UUID | None
@@ -22,6 +27,7 @@ class OverviewRead(BaseModel):
     unanalyzed_reviews: int
     average_rating: float | None
     sentiments: list[SentimentCount]
+    themes: dict[str, list[ReviewPhrase]]
 
 
 class AspectSentimentCount(BaseModel):
@@ -65,3 +71,46 @@ class ReviewPage(BaseModel):
     page: int
     page_size: int
     pages: int
+
+
+class DistributionItem(BaseModel):
+    label: str
+    count: int
+    percentage: float
+
+
+class EDASummary(BaseModel):
+    workspace_id: UUID
+    dataset_id: UUID | None
+    total_reviews: int
+    analyzed_reviews: int
+    missing_ratings: int
+    missing_dates: int
+    missing_products: int
+    average_text_length: float
+    rating_distribution: list[DistributionItem]
+    language_distribution: list[DistributionItem]
+    product_distribution: list[DistributionItem]
+    text_length_buckets: list[DistributionItem]
+
+
+class ChurnPrediction(BaseModel):
+    review_id: UUID
+    text: str
+    rating: float | None
+    sentiment: str | None
+    risk_probability: float
+    risk_level: Literal["low", "medium", "high"]
+    reasons: list[str]
+
+
+class ChurnPredictionSummary(BaseModel):
+    workspace_id: UUID
+    dataset_id: UUID | None
+    model_name: str
+    method: str
+    total_scored: int
+    high_risk: int
+    medium_risk: int
+    low_risk: int
+    predictions: list[ChurnPrediction]

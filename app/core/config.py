@@ -25,9 +25,12 @@ class Settings(BaseSettings):
     max_upload_bytes: int = Field(default=10_000_000, ge=1_024, le=100_000_000)
     max_dataset_rows: int = Field(default=10_000, ge=1, le=100_000)
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
-    assistant_provider: Literal["extractive", "openai"] = "extractive"
-    openai_api_key: SecretStr | None = None
-    openai_model: str = "gpt-4.1-mini"
+    assistant_provider: Literal["extractive", "ollama"] = "ollama"
+    ollama_model: str = Field(default="mistral", pattern=r"^[a-zA-Z0-9_.-]+(:[a-zA-Z0-9_.-]+)?$")
+    ollama_port: int = Field(default=11434, ge=1, le=65535)
+    ollama_threads: int | None = Field(default=None, ge=1, le=128)
+    ollama_timeout: float = Field(default=120, ge=1, le=600)
+    sentiment_model: str = "airzipm/sentiment-analysis-muril-v2"
 
     model_config = SettingsConfigDict(
         env_file=".env",

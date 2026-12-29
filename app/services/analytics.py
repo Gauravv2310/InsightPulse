@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services.themes import Evidence, discover
 from app.models.analysis import AspectResult, SentimentResult
 from app.models.dataset import Dataset, Review
 from app.schemas.analytics import (
@@ -38,7 +39,8 @@ def _review_filters(workspace_id: UUID, dataset_id: UUID | None):
 
 
 def get_overview(
-    db: Session, workspace_id: UUID, dataset_id: UUID | None = None
+    db: Session, workspace_id: UUID, dataset_id: UUID | None = None,
+    *, evidence: Evidence | None = None,
 ) -> OverviewRead:
     _dataset_scope(db, workspace_id, dataset_id)
     conditions = _review_filters(workspace_id, dataset_id)
@@ -81,6 +83,7 @@ def get_overview(
         unanalyzed_reviews=int(total_reviews - analyzed_total),
         average_rating=round(float(average_rating), 2) if average_rating is not None else None,
         sentiments=sentiments,
+        themes=(evidence or discover(db, workspace_id, dataset_id)).themes,
     )
 
 
@@ -162,3 +165,131 @@ def get_review_trends(
         )
         for bucket, values in sorted(counts.items())
     ]
+
+
+def get_eda_summary(
+    db: Session, workspace_id: UUID, dataset_id: UUID | None = None
+):
+    from app.schemas.analytics import DistributionItem, EDASummary
+
+    _dataset_scope(db, workspace_id, dataset_id)
+    conditions = _review_filters(workspace_id, dataset_id)
+    reviews = list(db.scalars(
+        select(Review)
+        .join(Dataset, Review.dataset_id == Dataset.id)
+        .where(*conditions)
+        .order_by(Review.id)
+    ))
+
+    def distribution(values: list[str | None], limit: int | None = None) -> list[DistributionItem]:
+        counts: dict[str, int] = defaultdict(int)
+        for value in values:
+            label = (value or "Missing").strip() or "Missing"
+            counts[label] += 1
+        rows = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        if limit is not None:
+            rows = rows[:limit]
+        total = sum(counts.values()) or 1
+        return [DistributionItem(label=label, count=count, percentage=round(count * 100 / total, 2)) for label, count in rows]
+
+    analyzed = db.scalar(
+        select(func.count(SentimentResult.id))
+        .join(Review, SentimentResult.review_id == Review.id)
+        .join(Dataset, Review.dataset_id == Dataset.id)
+        .where(*conditions)
+    ) or 0
+    ratings = [str(int(review.rating)) if review.rating is not None and review.rating.is_integer() else str(review.rating) for review in reviews if review.rating is not None]
+    text_lengths = [len(review.original_text) for review in reviews]
+    buckets = {"0–50 chars": 0, "51–150 chars": 0, "151–300 chars": 0, "301+ chars": 0}
+    for length in text_lengths:
+        if length <= 50:
+            buckets["0–50 chars"] += 1
+        elif length <= 150:
+            buckets["51–150 chars"] += 1
+        elif length <= 300:
+            buckets["151–300 chars"] += 1
+        else:
+            buckets["301+ chars"] += 1
+    total = len(reviews) or 1
+
+    return EDASummary(
+        workspace_id=workspace_id,
+        dataset_id=dataset_id,
+        total_reviews=len(reviews),
+        analyzed_reviews=int(analyzed),
+        missing_ratings=sum(review.rating is None for review in reviews),
+        missing_dates=sum(review.review_date is None for review in reviews),
+        missing_products=sum(not review.product_identifier for review in reviews),
+        average_text_length=round(sum(text_lengths) / total, 2),
+        rating_distribution=distribution(ratings),
+        language_distribution=distribution([review.language for review in reviews], limit=10),
+        product_distribution=distribution([review.product_identifier for review in reviews], limit=10),
+        text_length_buckets=[DistributionItem(label=label, count=count, percentage=round(count * 100 / total, 2)) for label, count in buckets.items()],
+    )
+
+
+def get_churn_predictions(db: Session, workspace_id: UUID, dataset_id: UUID | None = None, limit: int = 100):
+    from app.schemas.analytics import ChurnPrediction, ChurnPredictionSummary
+
+    _dataset_scope(db, workspace_id, dataset_id)
+    conditions = _review_filters(workspace_id, dataset_id)
+    records = db.execute(
+        select(Review, SentimentResult)
+        .join(Dataset, Review.dataset_id == Dataset.id)
+        .outerjoin(SentimentResult, SentimentResult.review_id == Review.id)
+        .where(*conditions)
+        .order_by(Review.id)
+        .limit(limit)
+    ).all()
+
+    predictions: list[ChurnPrediction] = []
+    for review, sentiment in records:
+        score = 0.08
+        reasons: list[str] = []
+        if review.rating is not None:
+            if review.rating <= 2:
+                score += 0.55
+                reasons.append("Low customer rating")
+            elif review.rating <= 3:
+                score += 0.28
+                reasons.append("Below-average customer rating")
+        if sentiment:
+            if sentiment.overall_sentiment == "negative":
+                score += 0.30
+                reasons.append("Negative sentiment")
+            elif sentiment.overall_sentiment == "neutral":
+                score += 0.10
+                reasons.append("Neutral sentiment")
+        negative_aspects = db.scalars(
+            select(AspectResult.aspect_name)
+            .where(AspectResult.review_id == review.id, AspectResult.sentiment == "negative")
+        ).all()
+        if negative_aspects:
+            score += min(0.18, 0.06 * len(negative_aspects))
+            reasons.append("Negative aspects: " + ", ".join(sorted(set(negative_aspects))))
+        probability = round(min(score, 0.99), 3)
+        level = "high" if probability >= 0.70 else "medium" if probability >= 0.40 else "low"
+        if not reasons:
+            reasons.append("No strong churn-risk signals in the available fields")
+        predictions.append(ChurnPrediction(
+            review_id=review.id,
+            text=review.original_text,
+            rating=review.rating,
+            sentiment=sentiment.overall_sentiment if sentiment else None,
+            risk_probability=probability,
+            risk_level=level,
+            reasons=reasons,
+        ))
+
+    predictions.sort(key=lambda item: (-item.risk_probability, str(item.review_id)))
+    return ChurnPredictionSummary(
+        workspace_id=workspace_id,
+        dataset_id=dataset_id,
+        model_name="InsightPulse explainable churn-risk baseline",
+        method="Deterministic rule-based risk score from rating, sentiment, and negative aspects",
+        total_scored=len(predictions),
+        high_risk=sum(item.risk_level == "high" for item in predictions),
+        medium_risk=sum(item.risk_level == "medium" for item in predictions),
+        low_risk=sum(item.risk_level == "low" for item in predictions),
+        predictions=predictions,
+    )

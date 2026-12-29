@@ -1,6 +1,6 @@
 import type {
   ApiError, AspectSummary, Dataset, DatasetPreview, Overview, ReviewPage, Trend, User, Workspace,
-  AssistantTurn, Conversation, ConversationDetail,
+  AssistantTurn, Conversation, ConversationDetail, EDASummary, ChurnPredictionSummary,
 } from './types'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1'
@@ -59,14 +59,22 @@ export class ApiClient {
       `/datasets/${id}/analysis`, { method: 'POST' },
     )
   }
-  overview(workspaceId: string) {
-    return this.request<Overview>(`/workspaces/${workspaceId}/analytics/overview`)
+  deleteDataset(id: string) {
+    return this.request<void>(`/datasets/${id}`, { method: 'DELETE' })
+  }
+  overview(workspaceId: string, datasetId = '') {
+    return this.request<Overview>(`/workspaces/${workspaceId}/analytics/overview${datasetId ? '?dataset_id=' + datasetId : ''}`)
   }
   aspects(workspaceId: string) {
     return this.request<AspectSummary[]>(`/workspaces/${workspaceId}/analytics/aspects`)
   }
-  trends(workspaceId: string, granularity: string) {
-    return this.request<Trend[]>(`/workspaces/${workspaceId}/analytics/trends?granularity=${granularity}`)
+  eda(workspaceId: string, datasetId?: string) {
+    const params = datasetId ? `?dataset_id=${datasetId}` : ''
+    return this.request<EDASummary>(`/workspaces/${workspaceId}/analytics/eda${params}`)
+  }
+  churn(workspaceId: string, datasetId?: string) {
+    const params = datasetId ? `?dataset_id=${datasetId}` : ''
+    return this.request<ChurnPredictionSummary>(`/workspaces/${workspaceId}/analytics/churn${params}`)
   }
   reviews(workspaceId: string, params: URLSearchParams) {
     return this.request<ReviewPage>(`/workspaces/${workspaceId}/reviews?${params.toString()}`)
@@ -101,5 +109,8 @@ export class ApiClient {
     link.download = `insightpulse-${format === 'csv' ? 'reviews.csv' : 'report.pdf'}`
     link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  trends(workspaceId: string, granularity: string, datasetId = '') {
+    return this.request<Trend[]>(`/workspaces/${workspaceId}/analytics/trends?granularity=${granularity}${datasetId ? '&dataset_id=' + datasetId : ''}`)
   }
 }

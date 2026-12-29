@@ -1,17 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiClient } from './api'
-import type { AspectSummary, ConversationDetail, Dataset, DatasetPreview, Overview, ReviewPage, Trend, User, Workspace } from './types'
+import type { ConversationDetail, Dataset, DatasetPreview, EDASummary, ChurnPredictionSummary, Overview, ReviewPage, Trend, User, Workspace } from './types'
 
-type Page = 'overview' | 'datasets' | 'reviews' | 'assistant'
+type Page = 'overview' | 'datasets' | 'reviews' | 'analysis' | 'churn' | 'assistant'
 
 const navItems: { id: Page; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', icon: '◫' },
   { id: 'datasets', label: 'Datasets', icon: '▤' },
   { id: 'reviews', label: 'Review explorer', icon: '⌕' },
+  { id: 'analysis', label: 'Data analysis', icon: '✳' },
+  { id: 'churn', label: 'Churn prediction', icon: '⌖' },
   { id: 'assistant', label: 'AI assistant', icon: '✳' },
 ]
 
+const planPrompt = 'Why are reviews negative or positive? Suggest concrete fixes, strengths to preserve and metrics to track.'
+
 function App() {
+  const [reportDataset, setReportDataset] = useState<Dataset | null>(null)
+  const [planDataset, setPlanDataset] = useState<Dataset | null>(null)
   const [token, setToken] = useState<string | null>(() => sessionStorage.getItem('insightpulse-token'))
   const [user, setUser] = useState<User | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -101,7 +107,7 @@ function App() {
         <span className="eyebrow nav-heading">WORKSPACE</span>
         <nav className="main-nav" aria-label="Main navigation">
           {navItems.map((item) => (
-            <button className={`nav-item ${page === item.id ? 'active' : ''}`} key={item.id} onClick={() => { setPage(item.id); setError('') }}>
+            <button className={`nav-item ${page === item.id ? 'active' : ''}`} key={item.id} onClick={() => { setPlanDataset(null); setReportDataset(null); setPage(item.id); setError('') }}>
               <span className="nav-icon">{item.icon}</span>{item.label}
             </button>
           ))}
@@ -123,10 +129,12 @@ function App() {
         </header>
         <div className="page-content">
           {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
-          {page === 'overview' && <OverviewPage api={api} workspace={workspace} onNavigate={setPage} />}
-          {page === 'datasets' && <DatasetsPage api={api} workspace={workspace} notify={setToast} setError={setError} />}
+          {page === 'overview' && <OverviewPage initialScope={reportDataset?.workspace_id === workspace.id ? reportDataset.id : ''} key={workspace.id} onAsk={(dataset) => { setPlanDataset(dataset); setPage('assistant') }} api={api} workspace={workspace} onNavigate={setPage} />}
+          {page === 'datasets' && <DatasetsPage key={workspace.id} onReport={(dataset) => { setReportDataset(dataset); setPage('overview') }} onPlan={(dataset) => { setPlanDataset(dataset); setPage('assistant') }} api={api} workspace={workspace} notify={setToast} setError={setError} />}
           {page === 'reviews' && <ReviewsPage api={api} workspace={workspace} />}
-          {page === 'assistant' && <AssistantPage api={api} workspace={workspace} />}
+          {page === 'analysis' && <DataAnalysisPage api={api} workspace={workspace} />}
+          {page === 'churn' && <ChurnPredictionPage api={api} workspace={workspace} />}
+          {page === 'assistant' && <AssistantPage key={workspace.id} initialDataset={planDataset?.workspace_id === workspace.id ? planDataset : null} api={api} workspace={workspace} />}
         </div>
       </main>
       {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}
@@ -202,29 +210,39 @@ function WorkspaceOnboarding({ api, onCreated, onSignOut, error }: { api: ApiCli
   return <div className="onboarding"><header><BrandMark /><button className="quiet-button" onClick={onSignOut}>Sign out</button></header><div className="onboarding-card"><div className="onboarding-icon">✳</div><span className="eyebrow">FIRST, YOUR WORKSPACE</span><h1>Give your customer voice<br />a place to live.</h1><p>Create a workspace for your team’s datasets, analysis, and feedback.</p><form onSubmit={create}><label>Workspace name<input required maxLength={150} value={name} onChange={(event) => setName(event.target.value)} /></label>{message && <div className="form-error">{message}</div>}<button disabled={busy} className="primary-button full-button">{busy ? 'Creating…' : 'Create workspace'}<span>→</span></button></form></div></div>
 }
 
-function OverviewPage({ api, workspace, onNavigate }: { api: ApiClient; workspace: Workspace; onNavigate: (page: Page) => void }) {
+function OverviewPage({ api, workspace, onNavigate, onAsk, initialScope }: { initialScope: string; onAsk: (dataset: Dataset | null) => void; api: ApiClient; workspace: Workspace; onNavigate: (page: Page) => void }) {
   const [overview, setOverview] = useState<Overview | null>(null)
-  const [aspects, setAspects] = useState<AspectSummary[]>([])
+  const [sources, setSources] = useState<Dataset[]>([])
+  const [scope, setScope] = useState(initialScope)
+  const selected = sources.find((dataset) => dataset.id === scope)
   const [trends, setTrends] = useState<Trend[]>([])
   const [granularity, setGranularity] = useState('week')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   useEffect(() => {
     let active = true; setLoading(true); setError('')
-    Promise.all([api.overview(workspace.id), api.aspects(workspace.id), api.trends(workspace.id, granularity)])
-      .then(([stats, aspectRows, trendRows]) => { if (active) { setOverview(stats); setAspects(aspectRows); setTrends(trendRows) } })
+    Promise.all([api.overview(workspace.id, scope), api.datasets(workspace.id), api.trends(workspace.id, granularity, scope)])
+      .then(([stats, datasets, trendRows]) => { if (active) { setOverview(stats); setSources(datasets); setTrends(trendRows) } })
       .catch((reason: Error) => { if (active) setError(reason.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [api, workspace.id, granularity])
+  }, [api, workspace.id, granularity, scope])
 
   return <>
-    <div className="page-heading"><div><span className="eyebrow">YOUR CUSTOMER SIGNAL</span><h1>Good morning{workspace.name ? ',' : ''}.</h1><p>Here’s what’s happening across <strong>{workspace.name}</strong>.</p></div><button className="primary-button" onClick={() => onNavigate('datasets')}>＋ Add dataset</button></div>
+    <div className="page-heading"><div><span className="eyebrow">YOUR CUSTOMER SIGNAL</span><h1>Feedback overview</h1><p>{workspace.name} · {selected?.name ?? "All datasets"}</p></div><button className="primary-button" onClick={() => onNavigate('datasets')}>＋ Add dataset</button></div>
+    <div className="scope-controls">
+      <label>Review dataset <select className="small-select" value={scope} onChange={e => setScope(e.target.value)}>
+        <option value="">All datasets</option>
+        {sources.filter(d => d.row_count > 0).map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+      </select></label>
+      <button className="plan-button" disabled={loading || !!error || !overview?.analyzed_reviews}
+        onClick={() => onAsk(selected ?? null)}>Ask about these reviews →</button>
+    </div>
     {error && <div className="error-banner">{error}</div>}
     {loading ? <Skeleton /> : overview && <>
       {overview.total_reviews === 0 ? <div className="welcome-card"><div className="welcome-copy"><span className="eyebrow">YOUR FIRST INSIGHT STARTS HERE</span><h2>Bring your reviews into focus.</h2><p>Upload a CSV/XLSX or load the synthetic demo dataset to explore the workflow.</p><button className="primary-button" onClick={() => onNavigate('datasets')}>Explore datasets <span>→</span></button></div><div className="welcome-art"><span className="art-ring ring-a"/><span className="art-ring ring-b"/><span className="art-orb">✳</span></div></div> : <>
         <div className="stat-grid">
-          <StatCard label="REVIEWS IN WORKSPACE" value={overview.total_reviews.toLocaleString()} foot={`${overview.dataset_count} dataset${overview.dataset_count === 1 ? '' : 's'} collected`} icon="▤" tone="blue" />
+          <StatCard label="REVIEWS IN SELECTION" value={overview.total_reviews.toLocaleString()} foot={`${overview.dataset_count} dataset${overview.dataset_count === 1 ? '' : 's'} collected`} icon="▤" tone="blue" />
           <StatCard label="ANALYZED REVIEWS" value={overview.analyzed_reviews.toLocaleString()} foot={overview.unanalyzed_reviews ? `${overview.unanalyzed_reviews} still waiting for analysis` : 'All reviews analyzed'} icon="◉" tone="mint" />
           <StatCard label="POSITIVE SENTIMENT" value={`${overview.sentiments.find((row) => row.sentiment === 'positive')?.percentage ?? 0}%`} foot="Share of analyzed reviews" icon="↗" tone="purple" />
           <StatCard label="AVERAGE RATING" value={overview.average_rating === null ? '—' : overview.average_rating.toFixed(1)} foot="Out of 5 stars" icon="☆" tone="amber" />
@@ -232,8 +250,15 @@ function OverviewPage({ api, workspace, onNavigate }: { api: ApiClient; workspac
         <div className="dashboard-grid">
           <section className="panel sentiment-panel"><div className="panel-heading"><div><h2>Sentiment overview</h2><p>How customers feel across your reviews</p></div><span className="panel-menu">•••</span></div><SentimentChart rows={overview.sentiments} /></section>
           <section className="panel trend-panel"><div className="panel-heading"><div><h2>Review activity</h2><p>Customer feedback over time</p></div><select className="small-select" value={granularity} onChange={(event) => setGranularity(event.target.value)}><option value="week">Weekly</option><option value="day">Daily</option><option value="month">Monthly</option></select></div><TrendChart rows={trends} /></section>
-          <section className="panel aspect-panel"><div className="panel-heading"><div><h2>What customers mention</h2><p>Most discussed parts of the experience</p></div><button className="text-button" onClick={() => onNavigate('reviews')}>Explore reviews →</button></div><AspectBars aspects={aspects} /></section>
-          <section className="insight-card"><div className="insight-mark">✳</div><span className="eyebrow">A NOTE ON YOUR DATA</span><h2>Clear signals,<br />grounded in real feedback.</h2><p>Every count comes from your imported reviews and saved analysis. No guessed metrics.</p><button onClick={() => onNavigate('reviews')}>Browse your reviews <span>→</span></button></section>
+          {['negative', 'positive', 'neutral'].map(label =>
+            <section className="panel theme-panel" key={label}>
+              <h2>{capitalize(label)} reviews</h2>
+              <p>Repeated phrases · number of reviews</p>
+              {overview.themes[label]?.length ? overview.themes[label].map(item =>
+                <div key={item.phrase}><span>{item.phrase}</span><strong>{item.count}</strong></div>
+              ) : <p>No repeated phrases in this group.</p>}
+            </section>
+          )}
         </div>
       </>}
     </>}
@@ -273,14 +298,7 @@ function TrendChart({ rows }: { rows: Trend[] }) {
   return <div className="trend-chart"><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Review trend line"><defs><linearGradient id="trendFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#6b73df" stopOpacity=".20"/><stop offset="100%" stopColor="#6b73df" stopOpacity="0"/></linearGradient></defs><path d={`M ${points} L ${width - padX},${height} L ${padX},${height} Z`} fill="url(#trendFill)"/><polyline points={points} fill="none" stroke="#7078df" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>{visibleRows.map((row, index) => { const x = visibleRows.length === 1 ? width / 2 : padX + index * (width - 2 * padX) / (visibleRows.length - 1); const y = height - padY - (row.total_reviews / max) * (height - 2 * padY); return <circle key={row.bucket_start} cx={x} cy={y} r="4" fill="white" stroke="#7078df" strokeWidth="2.5"><title>{row.bucket_start}: {row.total_reviews} reviews</title></circle> })}</svg><div className="trend-labels">{visibleRows.map((row) => <span key={row.bucket_start}>{formatDate(row.bucket_start)}</span>)}</div></div>
 }
 
-function AspectBars({ aspects }: { aspects: AspectSummary[] }) {
-  if (!aspects.length) return <EmptyInline title="No analyzed aspects yet" body="Run analysis on an imported dataset to see what customers mention." />
-  const rows = [...aspects].sort((a, b) => b.mention_count - a.mention_count).slice(0, 5)
-  const max = Math.max(...rows.map((row) => row.mention_count), 1)
-  return <div className="aspect-bars">{rows.map((aspect) => { const negative = aspect.sentiments.find((item) => item.sentiment === 'negative')?.count ?? 0; const positive = aspect.sentiments.find((item) => item.sentiment === 'positive')?.count ?? 0; return <div className="aspect-row" key={aspect.aspect_name}><div className="aspect-label"><span>{capitalize(aspect.aspect_name)}</span><strong>{aspect.mention_count}</strong></div><div className="aspect-track"><span style={{ width: `${Math.max(8, aspect.mention_count / max * 100)}%` }} /></div><small><i className="positive-dot" />{positive} positive <i className="negative-dot" />{negative} negative</small></div> })}</div>
-}
-
-function DatasetsPage({ api, workspace, notify, setError }: { api: ApiClient; workspace: Workspace; notify: (message: string) => void; setError: (message: string) => void }) {
+function DatasetsPage({ api, workspace, notify, setError, onPlan, onReport }: { onReport: (dataset: Dataset) => void; onPlan: (dataset: Dataset) => void; api: ApiClient; workspace: Workspace; notify: (message: string) => void; setError: (message: string) => void }) {
   const [datasets, setDatasets] = useState<Dataset[]>([])
   const [preview, setPreview] = useState<DatasetPreview | null>(null)
   const [mapping, setMapping] = useState<Record<string, string | null>>({})
@@ -314,9 +332,26 @@ function DatasetsPage({ api, workspace, notify, setError }: { api: ApiClient; wo
   }
   async function analyze(dataset: Dataset) {
     setWorkingId(dataset.id); setError('')
-    try { const result = await api.analyze(dataset.id); await refresh(); notify(`Analysis ${result.status}: ${result.processed_reviews} of ${result.total_reviews} reviews processed.`) }
+    try {
+      const result = await api.analyze(dataset.id)
+      await refresh()
+      if (result.status === 'completed') onReport(dataset)
+      notify(`Analysis ${result.status}: ${result.processed_reviews} of ${result.total_reviews} reviews processed.`) }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Analysis failed.') }
     finally { setWorkingId('') }
+  }
+  async function deleteDataset(dataset: Dataset) {
+    if (!window.confirm(`Delete ${dataset.name} and all of its reviews? This cannot be undone.`)) return
+    setWorkingId(dataset.id); setError(''); setMessage('')
+    try {
+      await api.deleteDataset(dataset.id)
+      await refresh()
+      notify('Dataset deleted.')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not delete dataset.')
+    } finally {
+      setWorkingId('')
+    }
   }
 
   return <>
@@ -329,7 +364,9 @@ function DatasetsPage({ api, workspace, notify, setError }: { api: ApiClient; wo
         <div className="mapping-help"><strong>What columns work best?</strong><p>Review text is required. Rating, date, product, and language add useful context but are optional.</p></div>
       </section>
       <section className="panel dataset-list-panel"><div className="panel-heading"><div><span className="eyebrow">YOUR SOURCES</span><h2>Workspace datasets</h2><p>{datasets.length} dataset{datasets.length === 1 ? '' : 's'} in {workspace.name}</p></div><span className="dataset-count">{datasets.length.toString().padStart(2, '0')}</span></div>
-        {loading ? <Skeleton compact /> : datasets.length ? <div className="dataset-list">{datasets.map((dataset) => <div className="dataset-row" key={dataset.id}><span className="file-icon">{dataset.filename.toLowerCase().endsWith('.xlsx') ? 'X' : 'C'}</span><div className="dataset-copy"><strong>{dataset.name}</strong><small>{dataset.filename} · {dataset.row_count.toLocaleString()} reviews</small></div><span className={`status-pill status-${dataset.status}`}>{dataset.status === 'complete' ? 'Analyzed' : dataset.row_count ? 'Ready' : 'Needs mapping'}</span>{dataset.row_count > 0 && <button className="mini-action" disabled={!!workingId} onClick={() => analyze(dataset)}>{workingId === dataset.id ? 'Working…' : dataset.status === 'complete' ? 'Re-analyze' : 'Analyze →'}</button>}</div>)}</div> : <div className="list-empty"><div className="empty-symbol">▤</div><strong>No datasets yet</strong><span>Upload a file or start with synthetic demo reviews.</span></div>}
+        {loading ? <Skeleton compact /> : datasets.length ? <div className="dataset-list">{datasets.map((dataset) => <div className="dataset-row" key={dataset.id}><span className="file-icon">{dataset.filename.toLowerCase().endsWith('.xlsx') ? 'X' : 'C'}</span><div className="dataset-copy"><strong>{dataset.name}</strong><small>{dataset.filename} · {dataset.row_count.toLocaleString()} reviews</small></div><span className={`status-pill status-${dataset.status}`}>{dataset.status === 'complete' ? 'Analyzed' : dataset.row_count ? 'Ready' : 'Needs mapping'}</span><div className="dataset-actions">
+          {dataset.status === 'complete' && <button className="mini-action" disabled={!!workingId} onClick={() => onPlan(dataset)}>Action plan →</button>}
+          {dataset.row_count > 0 && <button className="mini-action" disabled={!!workingId} onClick={() => analyze(dataset)}>{workingId === dataset.id ? 'Working…' : dataset.status === 'complete' ? 'Re-analyze' : 'Analyze →'}</button>}<button className="danger-action" disabled={!!workingId} onClick={() => void deleteDataset(dataset)} aria-label={`Delete ${dataset.name}`}>{workingId === dataset.id ? 'Deleting…' : 'Delete'}</button></div></div>)}</div> : <div className="list-empty"><div className="empty-symbol">▤</div><strong>No datasets yet</strong><span>Upload a file or start with synthetic demo reviews.</span></div>}
       </section>
     </div>
     {preview && <section className="panel preview-panel"><div className="panel-heading"><div><span className="eyebrow">STEP 2 · CHECK THE SHAPE</span><h2>Preview and map columns</h2><p>{preview.dataset.filename} · {preview.columns.length} columns · sample of {preview.preview_rows.length} rows</p></div><button className="icon-button" onClick={() => setPreview(null)} aria-label="Close preview">×</button></div>
@@ -387,11 +424,11 @@ function ReviewsPage({ api, workspace }: { api: ApiClient; workspace: Workspace 
   </>
 }
 
-function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspace }) {
+function AssistantPage({ api, workspace, initialDataset }: { initialDataset: Dataset | null; api: ApiClient; workspace: Workspace }) {
   const [conversations, setConversations] = useState<{ id: string; updated_at: string; dataset_id: string | null }[]>([])
   const [datasets, setDatasets] = useState<Dataset[]>([])
   const [conversation, setConversation] = useState<ConversationDetail | null>(null)
-  const [datasetId, setDatasetId] = useState('')
+  const [datasetId, setDatasetId] = useState(initialDataset?.id ?? '')
   const [question, setQuestion] = useState('')
   const [historyQuery, setHistoryQuery] = useState('')
   const [busy, setBusy] = useState(false)
@@ -406,7 +443,7 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
     let active = true
     setHistoryLoading(true)
     setConversation(null)
-    setQuestion('')
+    setQuestion(initialDataset ? planPrompt : '')
     setNotice('')
     setError('')
     Promise.all([api.conversations(workspace.id), api.datasets(workspace.id)])
@@ -419,7 +456,7 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
       .catch((reason: Error) => { if (active) setError(reason.message) })
       .finally(() => { if (active) setHistoryLoading(false) })
     return () => { active = false }
-  }, [api, workspace.id])
+  }, [api, workspace.id, initialDataset])
 
   useEffect(() => {
     messageEnd.current?.scrollIntoView({ block: 'end', behavior: 'auto' })
@@ -432,7 +469,8 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
       const opened = await api.conversation(id)
       setConversation(opened)
       setDatasetId(opened.dataset_id ?? '')
-      setNotice('')
+      const last = opened.messages[opened.messages.length - 1]
+      setNotice(String(last?.metadata_json?.provenance ?? ''))
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not open conversation.')
     } finally {
@@ -463,8 +501,8 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
     }
   }
 
-  async function submitQuestion() {
-    if (busy || question.trim().length < 3) return
+  async function submitQuestion(prompt = question) {
+    if (busy || prompt.trim().length < 3) return
     setBusy(true)
     setError('')
     setNotice('')
@@ -474,7 +512,7 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
         const created = await api.createConversation(workspace.id, datasetId || null)
         activeConversation = { ...created, messages: [] }
       }
-      const turn = await api.ask(activeConversation.id, question.trim())
+      const turn = await api.ask(activeConversation.id, prompt.trim())
       const updated: ConversationDetail = {
         ...activeConversation,
         updated_at: new Date().toISOString(),
@@ -521,14 +559,14 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
       <aside className="assistant-history">
         <div className="history-heading">
           <div><span className="eyebrow">YOUR SPACE</span><strong>Conversations</strong></div>
-          <button className="new-chat-button" onClick={startConversation} aria-label="Start a new conversation">+ New</button>
+          <button className="new-chat-button" disabled={busy} onClick={startConversation} aria-label="Start a new conversation">+ New</button>
         </div>
         <label className="history-search">
           <span className="sr-only">Search conversations</span>
           <span className="search-mark" aria-hidden="true" />
           <input value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="Find a conversation" />
         </label>
-        <button className={'history-item ' + (!conversation ? 'selected' : '')} onClick={startConversation}>
+        <button className={'history-item ' + (!conversation ? 'selected' : '')} disabled={busy} onClick={startConversation}>
           <span className="history-bubble">+</span>
           <span><strong>New conversation</strong><small>Start with a question</small></span>
         </button>
@@ -536,7 +574,7 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
         <div className="history-list">
           {historyLoading && <p className="history-empty">Loading conversations...</p>}
           {!historyLoading && visibleConversations.map((item) => (
-            <button key={item.id} className={'history-item ' + (conversation?.id === item.id ? 'selected' : '')} onClick={() => void openConversation(item.id)}>
+            <button key={item.id} className={'history-item ' + (conversation?.id === item.id ? 'selected' : '')} disabled={busy} onClick={() => void openConversation(item.id)}>
               <span className="history-bubble">&gt;</span>
               <span>
                 <strong>{item.dataset_id ? datasets.find((dataset) => dataset.id === item.dataset_id)?.name ?? 'Dataset conversation' : 'Workspace conversation'}</strong>
@@ -558,7 +596,8 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
         <div className="session-top">
           <div className="assistant-mini">IP</div>
           <div className="session-title"><strong>{conversation ? 'Conversation' : 'New conversation'}</strong><small>{activeDataset ? 'Scoped to ' + activeDataset.name : 'Searching all workspace reviews'}</small></div>
-          <span className="grounded-tag"><i /> GROUNDED IN REVIEWS</span>
+          <button className="plan-button" disabled={busy || historyLoading || !(activeDataset?.row_count ?? reviewCount)}
+            onClick={() => void submitQuestion(planPrompt)}>Generate action plan</button>
         </div>
         <div className={'message-scroll ' + (conversation?.messages.length ? 'has-messages' : 'is-empty')}>
           {!conversation?.messages.length && (
@@ -566,11 +605,11 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
               <div className="assistant-intro">
                 <span className="assistant-kicker">CUSTOMER VOICE, MADE CLEAR</span>
                 <h2>What would you like<br />to understand?</h2>
-                <p>Pick a prompt to get started, or ask your own question. Every answer can point you back to the reviews behind it.</p>
+                <p>Ask what to improve or what to keep doing. Check each suggested change against its numbered review.</p>
               </div>
               <div className="assistant-stats">
                 <div><strong>{datasets.length}</strong><span>datasets</span></div>
-                <div><strong>{reviewCount}</strong><span>reviews in scope</span></div>
+                <div><strong>{activeDataset?.row_count ?? reviewCount}</strong><span>reviews in scope</span></div>
                 <div><strong>{conversations.length}</strong><span>conversations</span></div>
               </div>
               <div className="prompt-section-heading"><strong>Explore a topic</strong><span>Choose a question to fill the composer</span></div>
@@ -581,8 +620,8 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
                 <button className="assistant-prompt" onClick={() => choosePrompt('How many reviews are positive or negative?')}>
                   <span className="prompt-number">02</span><strong>Check customer mood</strong><small>How are customers feeling?</small><span className="prompt-arrow">&gt;</span>
                 </button>
-                <button className="assistant-prompt" onClick={() => choosePrompt('What feedback is there about delivery?')}>
-                  <span className="prompt-number">03</span><strong>Explore an aspect</strong><small>What are customers saying about delivery?</small><span className="prompt-arrow">&gt;</span>
+                <button className="assistant-prompt" onClick={() => choosePrompt('Which part of my business should I improve first?')}>
+                  <span className="prompt-number">03</span><strong>Find priorities</strong><small>What should I improve first?</small><span className="prompt-arrow">&gt;</span>
                 </button>
               </div>
               {!reviewCount && <div className="assistant-empty-note">Add or import a dataset first to give the assistant customer feedback to work with.</div>}
@@ -595,8 +634,8 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
               <div className="assistant-mini">IP</div>
               <div className="assistant-message">
                 <div className="assistant-message-tools">
-                  <span>INSIGHTPULSE RESPONSE</span>
-                  <button onClick={() => void copyText(message.id, message.content, 'answer')} aria-label="Copy answer">
+                  <span>{message.metadata_json?.provider === 'ollama' ? 'Ollama · ' + String(message.metadata_json.model) : 'Review analysis'}</span>
+                  <button onClick={() => void copyText(message.id, [message.content, ...(Array.isArray(message.metadata_json?.recommendations) ? message.metadata_json.recommendations.map((step, i) => (i + 1) + '. ' + String(step)) : [])].join('\n'), 'answer')} aria-label="Copy answer">
                     {copiedMessageId === message.id ? 'Copied' : 'Copy answer'}
                   </button>
                 </div>
@@ -607,11 +646,11 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
                 {Array.isArray(message.metadata_json?.citations) && message.metadata_json.citations.length > 0 && (
                   <div className="citation-list">
                     <strong>Review evidence <span>{message.metadata_json.citations.length} sources</span></strong>
-                    {message.metadata_json.citations.map((raw) => {
+                    {message.metadata_json.citations.map((raw, index) => {
                       const citation = raw as { review_id?: string; dataset_name?: string; quote?: string; sentiment?: string | null; aspects?: string[] }
                       const id = citation.review_id ?? message.id
                       return <article className="citation-card" key={id}>
-                        <div><span>{citation.dataset_name}</span><span className={'sentiment-pill ' + (citation.sentiment ?? 'pending')}><i />{citation.sentiment ? capitalize(citation.sentiment) : 'Not analyzed'}</span></div>
+                        <div><span>[{index + 1}] {citation.dataset_name}</span><span className={'sentiment-pill ' + (citation.sentiment ?? 'pending')}><i />{citation.sentiment ? capitalize(citation.sentiment) : 'Not analyzed'}</span></div>
                         <p>"{citation.quote}"</p>
                         <footer><small>Review {citation.review_id?.slice(0, 8)}{citation.aspects?.length ? ' - ' + citation.aspects.join(', ') : ''}</small>
                           <button onClick={() => void copyText('quote-' + id, citation.quote ?? '', 'quote')}>{copiedMessageId === 'quote-' + id ? 'Copied' : 'Copy quote'}</button>
@@ -628,21 +667,51 @@ function AssistantPage({ api, workspace }: { api: ApiClient; workspace: Workspac
         </div>
         {notice && <div className="assistant-notice"><span>Evidence used</span>{notice}</div>}
         <form className="assistant-composer" onSubmit={send}>
-          {!conversation && <label className="context-select"><span>Search in</span><select value={datasetId} onChange={(event) => setDatasetId(event.target.value)}><option value="">All workspace reviews</option>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name} - {dataset.row_count} reviews</option>)}</select></label>}
+          {!conversation && <label className="context-select"><span>Search in</span><select disabled={busy} value={datasetId} onChange={(event) => setDatasetId(event.target.value)}><option value="">All workspace reviews</option>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name} - {dataset.row_count} reviews</option>)}</select></label>}
           <div className="composer-input">
-            <textarea ref={questionInput} rows={2} maxLength={1200} value={question} onChange={(event) => setQuestion(event.target.value)}
+            <textarea disabled={busy} ref={questionInput} rows={2} maxLength={1200} value={question} onChange={(event) => setQuestion(event.target.value)}
               onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitQuestion() } }}
               placeholder="Ask a question about your customer feedback..." aria-label="Your question" />
             <button aria-label="Send question" disabled={busy || question.trim().length < 3}>{busy ? '...' : '>'}</button>
           </div>
           <div className="composer-foot"><span>Enter to send - Shift + Enter for a new line. Answers cite review evidence.</span><small>{question.length}/1200</small></div>
-          <div className="assistant-privacy-note">If OpenAI is enabled in server settings, retrieved review excerpts and metrics are sent to OpenAI.</div>
+          <div className="assistant-privacy-note">Local analysis · Numbers in brackets link suggestions to review evidence.</div>
         </form>
       </div>
     </section>
   </>
 }
 
+function DistributionBars({ title, subtitle, rows }: { title: string; subtitle: string; rows: { label: string; count: number; percentage: number }[] }) {
+  const max = Math.max(...rows.map((row) => row.count), 1)
+  return <section className="panel distribution-panel"><div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div></div>{rows.length ? <div className="distribution-bars">{rows.map((row) => <div className="distribution-row" key={row.label}><div><span>{row.label}</span><strong>{row.count}</strong></div><div className="distribution-track"><span style={{ width: `${Math.max(3, row.count / max * 100)}%` }} /></div><small>{row.percentage}%</small></div>)}</div> : <EmptyInline title="No data available" body="Import and analyze a dataset to populate this chart." />}</section>
+}
+
+function DataAnalysisPage({ api, workspace }: { api: ApiClient; workspace: Workspace }) {
+  const [eda, setEda] = useState<EDASummary | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    api.eda(workspace.id).then((result) => { if (active) setEda(result) }).catch((reason: Error) => { if (active) setError(reason.message) }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [api, workspace.id])
+  return <><div className="page-heading"><div><span className="eyebrow">EXPLORATORY DATA ANALYSIS</span><h1>Understand your dataset</h1><p>Data quality, distributions, and text patterns across uploaded reviews.</p></div></div>{error && <div className="error-banner">{error}</div>}<div className="eda-layout">{loading ? <Skeleton /> : eda && <><div className="stat-grid"><StatCard label="TOTAL REVIEWS" value={eda.total_reviews.toLocaleString()} foot="Imported customer records" icon="▤" tone="blue" /><StatCard label="ANALYZED REVIEWS" value={eda.analyzed_reviews.toLocaleString()} foot={`${eda.total_reviews - eda.analyzed_reviews} waiting for analysis`} icon="◉" tone="mint" /><StatCard label="AVERAGE TEXT LENGTH" value={`${eda.average_text_length}`} foot="Characters per review" icon="≈" tone="purple" /><StatCard label="MISSING RATINGS" value={eda.missing_ratings.toLocaleString()} foot={`${eda.missing_dates} missing dates · ${eda.missing_products} missing products`} icon="!" tone="amber" /></div><div className="eda-grid"><DistributionBars title="Rating distribution" subtitle="Customer ratings from the mapped rating column" rows={eda.rating_distribution} /><DistributionBars title="Language distribution" subtitle="Declared or detected source languages" rows={eda.language_distribution} /><DistributionBars title="Review length" subtitle="Character-length buckets" rows={eda.text_length_buckets} /><DistributionBars title="Top products or items" subtitle="Most frequently represented products" rows={eda.product_distribution} /></div></>}</div></>
+}
+
+function ChurnPredictionPage({ api, workspace }: { api: ApiClient; workspace: Workspace }) {
+  const [result, setResult] = useState<ChurnPredictionSummary | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    api.churn(workspace.id).then((summary) => { if (active) setResult(summary) }).catch((reason: Error) => { if (active) setError(reason.message) }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [api, workspace.id])
+  return <><div className="page-heading"><div><span className="eyebrow">CUSTOMER RETENTION SIGNALS</span><h1>Churn risk prediction</h1><p>Explainable risk scores based on ratings, sentiment, and negative feedback themes.</p></div></div>{error && <div className="error-banner">{error}</div>}<div className="churn-layout">{loading ? <Skeleton /> : result && <><div className="stat-grid"><StatCard label="CUSTOMERS SCORED" value={result.total_scored.toLocaleString()} foot="Available review records" icon="◉" tone="blue" /><StatCard label="HIGH RISK" value={result.high_risk.toLocaleString()} foot="Immediate follow-up recommended" icon="!" tone="amber" /><StatCard label="MEDIUM RISK" value={result.medium_risk.toLocaleString()} foot="Monitor and engage" icon="≈" tone="purple" /><StatCard label="LOW RISK" value={result.low_risk.toLocaleString()} foot="No strong warning signals" icon="✓" tone="mint" /></div><section className="panel churn-panel"><div className="panel-heading"><div><h2>Highest-risk customer feedback</h2><p>{result.model_name}</p></div><span className="method-tag">Explainable baseline</span></div><p className="model-method">{result.method}</p>{result.predictions.length ? <div className="risk-list">{result.predictions.map((prediction) => <article className={`risk-card risk-${prediction.risk_level}`} key={prediction.review_id}><div className="risk-card-top"><span className="risk-badge">{prediction.risk_level.toUpperCase()} · {Math.round(prediction.risk_probability * 100)}%</span><small>Review {prediction.review_id.slice(0, 8)}</small></div><p>“{prediction.text}”</p><div className="risk-reasons">{prediction.reasons.map((reason) => <span key={reason}>{reason}</span>)}</div></article>)}</div> : <EmptyInline title="No review records to score" body="Import and analyze reviews before running churn prediction." />}</section></>}</div></>
+}
 function EmptyInline({ title, body }: { title: string; body: string }) { return <div className="empty-inline"><span>⌁</span><strong>{title}</strong><p>{body}</p></div> }
 function Skeleton({ compact = false }: { compact?: boolean }) { return <div className={`skeleton ${compact ? 'compact' : ''}`}><i /><i /><i /></div> }
 function capitalize(value: string) { return value.charAt(0).toUpperCase() + value.slice(1) }

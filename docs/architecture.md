@@ -2,7 +2,7 @@
 
 ## Current state
 
-InsightPulse is a modular monolith with a React/TypeScript frontend, a versioned FastAPI API, SQLAlchemy/Alembic persistence, and PostgreSQL. It supports account authentication, owner-scoped workspaces, CSV/XLSX intake, Transformer-based English/Hindi/Hinglish sentiment, Spanish lexicon sentiment, lightweight aspect/evidence extraction, analytics and review exploration, a cited assistant, and CSV/PDF exports. The assistant uses local extractive responses by default and has an optional OpenAI provider.
+InsightPulse is a modular monolith with a React/TypeScript frontend, a versioned FastAPI API, SQLAlchemy/Alembic persistence, and PostgreSQL. It supports account authentication, owner-scoped workspaces, CSV/XLSX intake, Transformer-based English/Hindi/Hinglish sentiment, Spanish lexicon sentiment, lightweight aspect/evidence extraction, analytics and review exploration, a cited assistant, and CSV/PDF exports. The assistant uses local Ollama with a evidence-only fallback.
 
 The local Compose file provides PostgreSQL only. Dataset analysis runs synchronously in the API process, and uploaded source files use local filesystem storage. There is no hosted deployment or background worker yet.
 
@@ -21,8 +21,8 @@ React client -> FastAPI API -> application services -> PostgreSQL
 
 - Every workspace, dataset, review, conversation, and export request must enforce ownership.
 - Analytics counts and aggregates are computed deterministically; a language model may explain findings but must not invent exact metrics.
-- Assistant answers cite retrieved review evidence and record provenance. Local extractive mode is the default.
-- When OpenAI mode is configured, retrieved review excerpts and metrics are sent to the external provider.
+- Assistant answers cite retrieved review evidence and record provenance.
+- The assistant uses local Ollama on the FastAPI host. See the README for configuration and fallback behavior.
 - Uploaded files and secrets stay outside source control. `.gitignore` excludes local environment files, uploads, and generated frontend build output.
 
 ## Implementation phases
